@@ -36,13 +36,18 @@ Configure the bitmere `TROVE_KEYSTORE_BASE64` and
 with DN `CN=Trove, O=Trove, C=IN`. GitHub Actions signs the optimized APK.
 Validation runs without signing credentials.
 
-The non-empty changelog entry becomes the release notes, followed by the
-clean-install guidance, a `SHA-256: <64 lowercase hex>` line, and one terminal
-`Android-Version-Code: <positive decimal>` line. Reserve both markers for the
-release gate. New release pages list only `Trove-v<versionName>.apk` as a
-release asset. The updater reads the SHA-256 from the release notes and falls
-back to the `.sha256` sidecar for previously published releases that still
-carry one (0.1.18–0.1.23).
+The non-empty changelog section becomes the release notes, followed by
+clean-install guidance, a `Verify: sha256sum -c Trove-v<version>.apk.sha256`
+pointer line, and one terminal `Android-Version-Code: <positive decimal>` line.
+Reserve `Android-Version-Code:` and `SHA-256:` markers for the release gate;
+changelog sections also must not contain `Tests:` lines.
+New release pages list `Trove-v<version>.apk` and
+`Trove-v<version>.apk.sha256`. The sidecar contains the lowercase SHA-256,
+two spaces, the APK filename, and a newline. The gate generates it and checks
+it with `sha256sum -c` before uploading and reading back both assets.
+The updater reads the expected SHA-256 from the GitHub API APK asset
+`digest` field, falling back to the `.sha256` sidecar when the digest is
+missing, and never parses release notes for a hash.
 
 The gate reconciles existing drafts and published releases by ID. It verifies
 the approved bytes before publishing, sets approved stable releases as latest,

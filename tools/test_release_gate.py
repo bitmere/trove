@@ -41,30 +41,37 @@ class PublicationGateTest(unittest.TestCase):
             with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, 'Reserved SHA-256 marker'):
                 gate.metadata_values(self.props, changelog, 'v0.1.15', 'true')
 
-    def test_sha256_notes_helpers(self):
-        notes = self.meta['notes']
-        sha = 'a' * 64
-        hashed = gate.notes_with_sha256(notes, sha)
-        self.assertTrue(hashed.endswith(f'SHA-256: {sha}\nAndroid-Version-Code: 15\n'))
-        self.assertIsNone(gate.sha256_from_notes(notes))
-        self.assertEqual(gate.sha256_from_notes(hashed.replace('\n', '\r\n')), sha)
-        with self.assertRaisesRegex(ValueError, 'already contain'):
-            gate.notes_with_sha256(hashed, sha)
-        for invalid in ('', sha[:-1], sha.upper(), sha + ' '):
-            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, 'Invalid SHA-256 digest'):
-                gate.notes_with_sha256(notes, invalid)
-        with self.assertRaisesRegex(ValueError, 'Android-Version-Code'):
-            gate.notes_with_sha256('Notes only', sha)
+    def test_reserved_tests_marker(self):
+        for marker in ('Tests:', '  Tests: internal'):
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, 'Reserved Tests marker'):
+                gate.metadata_values(self.props, self.changelog.replace('- Manual updater', marker), 'v0.1.15', 'true')
 
-    def test_malformed_notes_hashes_fail_closed(self):
-        line = 'SHA-256: ' + 'a' * 64
-        trailer = 'Android-Version-Code: 15'
-        for prefix in (line[:-1], line.replace('a', 'A'), line + ' ', ' ' + line,
-                       line.replace(': ', ':  '), 'SHA-256:', f'{line}\n{line}', f'{line}\nNotes'):
-            with self.subTest(prefix=prefix), self.assertRaises(ValueError):
-                gate.sha256_from_notes(f'{prefix}\n{trailer}\n')
-        with self.assertRaisesRegex(ValueError, 'trailer'):
-            gate.sha256_from_notes(f'{line}\n{trailer}\nExtra')
+    def test_sidecar_helpers_and_real_sha256sum(self):
+        name = gate.filename('0.1.15')
+        self.assertEqual(gate.sidecar_name('0.1.15'), name + '.sha256')
+        self.assertTrue(self.meta['notes'].endswith(
+            f'Verify: sha256sum -c {name}.sha256\n\nAndroid-Version-Code: 15\n'))
+        self.assertNotIn('SHA-256:', self.meta['notes'])
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            (work / name).write_bytes(b'synthetic-apk')
+            sha = gate.digest(work / name)
+            expected = f'{sha}  {name}\n'.encode()
+            self.assertEqual(gate.sidecar_text(sha, name).encode(), expected)
+            self.assertEqual(gate.write_sidecar(work, name, sha).read_bytes(), expected)
+            with self.assertRaises(gate.subprocess.CalledProcessError):
+                gate.write_sidecar(work, name, '0' * 64)
+
+    def test_sidecar_reread_rejects_changed_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            name = gate.filename('0.1.15')
+            def changed(*args, **kwargs):
+                (work / (name + '.sha256')).write_bytes(b'changed')
+                return ''
+            with patch.object(gate.subprocess, 'check_output', side_effect=changed), \
+                 self.assertRaisesRegex(ValueError, 'Checksum sidecar changed'):
+                gate.write_sidecar(work, name, 'a' * 64)
 
     def test_channel_is_explicit_dispatch_boolean_without_release_channel_property(self):
         for channel, expected in [('true', True), ('false', False)]:
@@ -195,7 +202,7 @@ class ReleaseLifecycleTest(unittest.TestCase):
         self.sha = gate.digest(self.work / self.name)
         (self.work / 'approved.txt').write_text(f'{(self.work / self.name).stat().st_size} {self.sha}\n')
         self.release = dict(id=123, tag_name=self.tag, target_commitish=self.source,
-                            name='Trove ' + self.tag, body=gate.notes_with_sha256(self.meta['notes'], self.sha),
+                            name='Trove ' + self.tag, body=self.meta['notes'],
                             draft=True, prerelease=True, assets=[],
                             html_url=f'{gate.RELEASES}/untagged-fixture')
         self.present = True
@@ -204,7 +211,6 @@ class ReleaseLifecycleTest(unittest.TestCase):
         patch.dict(os.environ, GITHUB_REPOSITORY='bitmere/trove', GITHUB_OUTPUT=str(self.work / 'output')).start()
         patch.object(gate, 'verify_apk').start()
         patch.object(gate, 'run', return_value=self.source).start()
-        patch.object(gate.subprocess, 'run', side_effect=AssertionError('Unexpected external command')).start()
         patch.object(gate, 'api', side_effect=self.server).start()
         patch.object(gate, 'download_asset', side_effect=self.download).start()
 
@@ -239,7 +245,7 @@ class ReleaseLifecycleTest(unittest.TestCase):
         if path == root + '/123' and method == 'PATCH':
             self.assertEqual(payload, {'draft': False, 'prerelease': self.meta['prerelease'],
                                        'make_latest': 'false' if self.meta['prerelease'] else 'true'})
-            self.assertEqual(len(self.release['assets']), 1)
+            self.assertEqual(len(self.release['assets']), 2)
             self.release.update(payload, html_url=f'{gate.RELEASES}/tag/{self.tag}')
             return copy.deepcopy(self.release)
         raise AssertionError((method, path))
@@ -270,7 +276,7 @@ class ReleaseLifecycleTest(unittest.TestCase):
         self.assertIsNone(self.server('repos/bitmere/trove/releases/tags/' + self.tag))
         self.publish()
         self.assertFalse(self.release['draft'])
-        self.assertEqual([a['name'] for a in self.release['assets']], [self.name])
+        self.assertEqual([a['name'] for a in self.release['assets']], [self.name, self.name + '.sha256'])
         self.assertFalse(any(method == 'POST' and path.endswith('/releases') for method, path, _ in self.calls))
         self.assertEqual(sum(method == 'PATCH' for method, _, _ in self.calls), 1)
         self.assertFalse(any(method == 'DELETE' for method, _, _ in self.calls))
@@ -278,7 +284,7 @@ class ReleaseLifecycleTest(unittest.TestCase):
     def test_create_captures_id_and_published_rerun_is_read_only(self):
         self.present = False
         self.publish()
-        self.assertEqual(gate.sha256_from_notes(self.release['body']), self.sha)
+        self.assertEqual(self.release['body'], self.meta['notes'])
         self.calls.clear()
         self.publish()
         self.assertTrue(all(method == 'GET' for method, _, _ in self.calls))
@@ -300,7 +306,7 @@ class ReleaseLifecycleTest(unittest.TestCase):
         gate.recover(self.meta, self.tag, self.source, self.work)
         self.assertEqual((self.work / 'output').read_text(), 'reuse=true\n')
         self.publish()
-        self.assertEqual(sum(method == 'POST' for method, _, _ in self.calls), 0)
+        self.assertEqual(sum(method == 'POST' for method, _, _ in self.calls), 1)
 
     def test_existing_divergent_asset_is_never_overwritten_or_published(self):
         self.add_asset(self.name, b'different')
@@ -314,6 +320,16 @@ class ReleaseLifecycleTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'never overwrite'):
                 self.publish()
         self.assertTrue(self.release['draft'])
+
+    def test_both_assets_read_back_before_and_after_publication(self):
+        reads = []
+        def readback(asset, dest):
+            reads.append((self.release['draft'], asset['name']))
+            self.download(asset, dest)
+        with patch.object(gate, 'download_asset', side_effect=readback):
+            self.publish()
+        self.assertEqual(reads, [(True, self.name), (True, self.name + '.sha256'),
+                                 (False, self.name), (False, self.name + '.sha256')])
 
     def test_published_missing_assets_rejected_without_upload(self):
         self.release.update(draft=False, html_url=f'{gate.RELEASES}/tag/{self.tag}')
@@ -334,31 +350,32 @@ class ReleaseLifecycleTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'refusing rebuild'):
             gate.recover(self.meta, self.tag, self.source, self.work)
 
-    def test_recover_draft_and_published_apk_checks_notes_hash(self):
+    def test_recover_draft_and_published_apk_checks_sidecar(self):
         apk = self.work / self.name
-        asset = self.add_asset(apk.name, apk.read_bytes())
+        self.add_asset(apk.name, apk.read_bytes())
+        asset = self.add_asset(apk.name + '.sha256', gate.sidecar_text(self.sha, apk.name).encode())
         for draft in (True, False):
             with self.subTest(draft=draft):
                 self.release.update(draft=draft, html_url=f'{gate.RELEASES}/tag/{self.tag}')
                 gate.recover(self.meta, self.tag, self.source, self.work)
                 original = self.blobs[asset['id']]
                 self.blobs[asset['id']] = bytes(asset['size'])
-                with self.assertRaisesRegex(ValueError, 'Recovered notes SHA-256 mismatch'):
+                with self.assertRaisesRegex(ValueError, 'Recovered checksum sidecar mismatch'):
                     gate.recover(self.meta, self.tag, self.source, self.work)
                 self.blobs[asset['id']] = original
 
-    def test_recover_hashless_draft_but_reject_hashless_published_release(self):
+    def test_recover_draft_without_sidecar_but_reject_published_release(self):
         self.release['body'] = self.meta['notes']
         self.add_asset(self.name, (self.work / self.name).read_bytes())
         gate.recover(self.meta, self.tag, self.source, self.work)
         self.assertEqual((self.work / 'output').read_text(), 'reuse=true\n')
         self.release.update(draft=False, html_url=f'{gate.RELEASES}/tag/{self.tag}')
-        with self.assertRaisesRegex(ValueError, 'Published release missing notes SHA-256'):
+        with self.assertRaisesRegex(ValueError, 'Published release missing checksum sidecar'):
             gate.recover(self.meta, self.tag, self.source, self.work)
 
-    def test_publish_rejects_missing_or_mismatched_notes_hash_before_writes(self):
+    def test_publish_rejects_missing_pointer_or_extra_notes_hash_before_writes(self):
         for draft in (True, False):
-            for body in (self.meta['notes'], gate.notes_with_sha256(self.meta['notes'], '0' * 64)):
+            for body in (self.meta['notes'].replace(gate.verify_line('0.1.15'), ''), self.meta['notes'].replace('Android-Version-Code:', 'SHA-256: ' + self.sha + '\nAndroid-Version-Code:')):
                 with self.subTest(draft=draft, body=body):
                     self.release.update(draft=draft, body=body, html_url=f'{gate.RELEASES}/tag/{self.tag}')
                     with self.assertRaisesRegex(ValueError, 'Release notes/title mismatch'):
@@ -455,34 +472,58 @@ class ReleaseLifecycleTest(unittest.TestCase):
     def test_public_assets_metadata_and_download_are_required(self):
         self.publish()
         apk = self.work / self.name
-        def fetch(url, limit, dest):
+        def fetch(url, limit, dest=None):
+            if dest is None:
+                self.assertEqual(url, f'{gate.RELEASES}/download/{self.tag}/{self.name}.sha256')
+                self.assertEqual(limit, 67 + len(self.name))
+                return gate.sidecar_text(self.sha, self.name).encode()
             self.assertEqual(url, f'{gate.RELEASES}/download/{self.tag}/{self.name}')
             self.assertEqual(limit, apk.stat().st_size)
             dest.write_bytes(apk.read_bytes())
         with patch.object(gate, 'public_json', side_effect=[self.release, [self.release]]), \
              patch.object(gate, 'public_fetch', side_effect=fetch) as download:
             gate.anonymous(self.meta, self.tag, self.source, self.work)
-        download.assert_called_once()
+        self.assertEqual(download.call_count, 2)
         for changes in ({'draft': True}, {'prerelease': False}, {'body': 'wrong'}, {'assets': []},
-                        {'body': gate.notes_with_sha256(self.meta['notes'], '0' * 64)}):
+                        {'body': self.meta['notes'].replace('Android-Version-Code:', 'SHA-256: ' + self.sha + '\nAndroid-Version-Code:')}):
             with patch.object(gate, 'public_json', return_value=dict(self.release, **changes)), \
                  patch.object(gate, 'public_fetch', side_effect=AssertionError('Unexpected download')), \
                  self.assertRaises(ValueError):
                 gate.verify_public(self.meta, self.tag, self.source, self.work)
         with patch.object(gate, 'public_json', return_value=self.release), \
-             patch.object(gate, 'public_fetch', side_effect=lambda url, limit, dest: dest.write_bytes(bytes(limit))), \
+             patch.object(gate, 'public_fetch', side_effect=lambda url, limit, dest=None: dest.write_bytes(bytes(limit)) if dest else gate.sidecar_text(self.sha, self.name).encode()), \
              self.assertRaisesRegex(ValueError, 'Public APK differs'):
             gate.verify_public(self.meta, self.tag, self.source, self.work)
 
-    def test_public_release_with_sidecar_is_rejected(self):
+    def test_public_release_requires_matching_sidecar(self):
         self.publish()
-        self.add_asset(self.name + '.sha256', f'{self.sha}  {self.name}\n'.encode())
-        with self.assertRaisesRegex(ValueError, 'Unexpected release asset'):
-            gate.validate_assets(self.release['assets'], self.tag, draft=False)
+        with patch.object(gate, 'public_json', return_value=self.release), \
+             patch.object(gate, 'public_fetch', return_value=b'corrupt'), \
+             self.assertRaisesRegex(ValueError, 'Public checksum sidecar differs'):
+            gate.verify_public(self.meta, self.tag, self.source, self.work)
+        self.release['assets'].pop()
         with patch.object(gate, 'public_json', return_value=self.release), \
              patch.object(gate, 'public_fetch', side_effect=AssertionError('Unexpected download')), \
-             self.assertRaisesRegex(ValueError, 'Unexpected release asset'):
+             self.assertRaisesRegex(ValueError, 'asset names or sizes'):
             gate.verify_public(self.meta, self.tag, self.source, self.work)
+
+    def test_divergent_sidecar_is_never_overwritten(self):
+        self.add_asset(self.name, (self.work / self.name).read_bytes())
+        self.add_asset(self.name + '.sha256', gate.sidecar_text('0' * 64, self.name).encode())
+        with self.assertRaisesRegex(ValueError, 'never overwrite'):
+            self.publish()
+        self.assertTrue(all(method == 'GET' for method, _, _ in self.calls))
+        self.assertTrue(self.release['draft'])
+
+    def test_sidecar_only_draft_refuses_rebuild(self):
+        self.add_asset(self.name + '.sha256', gate.sidecar_text(self.sha, self.name).encode())
+        with self.assertRaisesRegex(ValueError, 'Draft has assets but no APK'):
+            gate.recover(self.meta, self.tag, self.source, self.work)
+
+    def test_wrong_sidecar_size_is_rejected(self):
+        self.add_asset(self.name + '.sha256', b'short')
+        with self.assertRaisesRegex(ValueError, 'Invalid or incomplete'):
+            gate.validate_assets(self.release['assets'], self.tag, draft=True)
 
     def test_anonymous_verification_retries_and_fails_closed(self):
         with patch.object(gate, 'verify_public', side_effect=ValueError('mismatch')) as verify, \

@@ -13,14 +13,16 @@ class ReleaseManifestParserTest {
         beta: Boolean = false,
         hashLines: String = "",
         sidecar: Boolean = true,
+        digest: String? = "sha256:$hash",
     ): String {
         val apk = "Trove-$tag.apk"
         val url = "${UpdatePolicy.RELEASES}/download/$tag/$apk"
+        val digestField = digest?.let { ""","digest":"$it"""" }.orEmpty()
         val checksumAsset = """,{"name":"$apk.sha256","state":"uploaded","size":${67 + apk.length},"browser_download_url":"$url.sha256"}"""
         return """{"tag_name":"$tag","name":"Trove $tag","body":"Notes\n\n${hashLines}Android-Version-Code: $code\n",
             "draft":false,"prerelease":$beta,"html_url":"${UpdatePolicy.RELEASES}/tag/$tag","assets":[
             {"name":"source.zip","state":"uploaded","size":1,"browser_download_url":"https://unused.invalid"},
-            {"name":"$apk","state":"uploaded","size":3,"browser_download_url":"$url"}${if (sidecar) checksumAsset else ""}]}"""
+            {"name":"$apk","state":"uploaded","size":3,"browser_download_url":"$url"$digestField}${if (sidecar) checksumAsset else ""}]}"""
     }
 
     @Test fun readsStrictReleaseAndStripsTrailer() {
@@ -30,32 +32,47 @@ class ReleaseManifestParserTest {
         assertEquals("Notes", release.notes)
     }
 
-    @Test fun parsesNotesHashAndOptionalSidecarIndependently() {
-        for (hasHash in listOf(false, true)) {
+    @Test fun parsesDigestAndOptionalSidecarIndependently() {
+        for (hasDigest in listOf(false, true)) {
             for (hasSidecar in listOf(false, true)) {
-                val body = fixture(hashLines = if (hasHash) "$hashLine\\n" else "", sidecar = hasSidecar)
+                val body = fixture(digest = if (hasDigest) "sha256:$hash" else null, sidecar = hasSidecar)
                 val release = ReleaseManifestParser.parse(body, UpdateChannel.STABLE).single()
-                assertEquals(if (hasHash) hash else "", release.sha256)
+                assertEquals(if (hasDigest) hash else "", release.sha256)
                 assertEquals(if (hasSidecar) "${release.apkUrl}.sha256" else "", release.checksumUrl)
                 assertEquals("Notes", release.notes)
             }
         }
     }
 
-    @Test fun rejectsMalformedNotesHashesEvenWithSidecar() {
-        for (line in listOf(hashLine.dropLast(1), "SHA-256: ${hash.uppercase()}", "$hashLine ",
-            "SHA-256:  $hash", "SHA-256:", "$hashLine\\n$hashLine", "$hashLine\\nMore notes", " $hashLine")) {
-            val result = runCatching {
-                ReleaseManifestParser.parse(fixture(hashLines = "$line\\n"), UpdateChannel.STABLE)
+    @Test fun ignoresNotesHashesAndPreservesDisplayedText() {
+        for (line in listOf(hashLine, "SHA-256: garbage", "$hashLine\\nMore notes\\n$hashLine")) {
+            for (digest in listOf(null, "sha256:${"b".repeat(64)}")) {
+                val release = ReleaseManifestParser.parse(
+                    fixture(hashLines = "$line\\n", digest = digest), UpdateChannel.STABLE).single()
+                assertEquals(digest?.removePrefix("sha256:").orEmpty(), release.sha256)
+                assertEquals("Notes\n\n" + line.replace("\\n", "\n"), release.notes)
             }
-            assertTrue(line, result.exceptionOrNull() is IllegalArgumentException)
-            assertFalse(line, result.exceptionOrNull() is InvalidReleaseAssets)
         }
     }
 
-    @Test fun rejectsWrongSidecarSizeEvenWithNotesHash() {
+    @Test fun rejectsMalformedDigestsEvenWithSidecar() {
+        for (digest in listOf("sha512:$hash", "sha256:${hash.uppercase()}", "sha256:${hash.dropLast(1)}",
+            "sha256:${hash}a", "sha256:$hash ", " sha256:$hash", "")) {
+            val result = runCatching {
+                ReleaseManifestParser.parse(fixture(digest = digest), UpdateChannel.STABLE)
+            }
+            assertTrue(digest, result.exceptionOrNull() is InvalidReleaseAssets)
+        }
+        for (value in listOf("null", "42", "true", "{}")) {
+            val body = fixture().replace("\"digest\":\"sha256:$hash\"", "\"digest\":$value")
+            assertTrue(runCatching { ReleaseManifestParser.parse(body, UpdateChannel.STABLE) }
+                .exceptionOrNull() is InvalidReleaseAssets)
+        }
+    }
+
+    @Test fun rejectsWrongSidecarSizeEvenWithDigest() {
         val size = 67 + "Trove-v0.2.0.apk".length
-        val body = fixture(hashLines = "$hashLine\\n").replace("\"size\":$size", "\"size\":${size - 1}")
+        val body = fixture().replace("\"size\":$size", "\"size\":${size - 1}")
         val result = runCatching { ReleaseManifestParser.parse(body, UpdateChannel.STABLE) }
         assertTrue(result.exceptionOrNull() is InvalidReleaseAssets)
     }

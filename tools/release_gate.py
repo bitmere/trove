@@ -29,6 +29,28 @@ def filename(version):
     return f'Trove-v{version}.apk'
 
 
+def sidecar_name(version):
+    return f'{filename(version)}.sha256'
+
+
+def sidecar_text(sha, name):
+    require(isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{64}', sha), 'Invalid SHA-256 digest')
+    return f'{sha}  {name}\n'
+
+
+def verify_line(version):
+    return f'Verify: sha256sum -c {sidecar_name(version)}'
+
+
+def write_sidecar(work, apk_name, sha):
+    sidecar = work / f'{apk_name}.sha256'
+    expected = sidecar_text(sha, apk_name).encode('utf-8')
+    sidecar.write_bytes(expected)
+    subprocess.check_output(['sha256sum', '-c', sidecar.name], text=True, cwd=work, timeout=60)
+    require(sidecar.read_bytes() == expected, 'Checksum sidecar changed')
+    return sidecar
+
+
 def cert_pin(value):
     require(isinstance(value, str) and value.lower() == CERT,
             f'Configure TROVE_RELEASE_CERT_SHA256 to {CERT} (CN=Trove, O=Trove, C=IN)')
@@ -61,7 +83,9 @@ def metadata_values(props, changelog, tag, channel):
             'Reserved Android-Version-Code marker in changelog')
     require(not any(line.lstrip().startswith('SHA-256:') for line in match[1].split('\n')),
             'Reserved SHA-256 marker in changelog')
-    notes = f'{match[1].strip()}\n\n{WARNING}\n\nAndroid-Version-Code: {raw_code}\n'
+    require(not any(line.lstrip().startswith('Tests:') for line in match[1].split('\n')),
+            'Reserved Tests marker in changelog')
+    notes = f'{match[1].strip()}\n\n{WARNING}\n\n{verify_line(version)}\n\nAndroid-Version-Code: {raw_code}\n'
     return dict(versionName=version, versionCode=int(raw_code), prerelease=channel == 'true', notes=notes)
 
 
@@ -126,7 +150,7 @@ def api_list(path):
     raise ValueError('GitHub API pagination limit exceeded')
 
 
-def validate_release(release, meta, tag, source, expected_sha=None):
+def validate_release(release, meta, tag, source):
     require(isinstance(release, dict), 'Invalid release response')
     require(type(release.get('id')) is int and release['id'] > 0, 'Invalid release ID')
     require(type(release.get('draft')) is bool and type(release.get('prerelease')) is bool,
@@ -136,9 +160,7 @@ def validate_release(release, meta, tag, source, expected_sha=None):
             'Release tag/channel mismatch')
     body = release.get('body')
     require(release.get('name') == f'Trove {tag}' and isinstance(body, str), 'Release notes/title mismatch')
-    sha = sha256_from_notes(body) if expected_sha is None else expected_sha
-    expected_notes = meta['notes'] if sha is None else notes_with_sha256(meta['notes'], sha)
-    require(body.replace('\r\n', '\n').rstrip('\n') == expected_notes.replace('\r\n', '\n').rstrip('\n'),
+    require(body.replace('\r\n', '\n').rstrip('\n') == meta['notes'].replace('\r\n', '\n').rstrip('\n'),
             'Release notes/title mismatch')
     if not release['draft']:
         require(release.get('html_url') == f'{RELEASES}/tag/{tag}', 'Unexpected release URL')
@@ -158,7 +180,7 @@ def validate_assets(assets, tag, *, draft):
     for asset in assets:
         require(isinstance(asset, dict), 'Invalid release asset')
         name = asset.get('name')
-        require(name == apk, 'Unexpected release asset')
+        require(name in (apk, apk + '.sha256'), 'Unexpected release asset')
         url = asset.get('browser_download_url')
         prefix = f'{RELEASES}/download/'
         draft_pattern = re.escape(prefix) + r'untagged-[A-Za-z0-9]+' + re.escape(f'/{name}')
@@ -167,7 +189,8 @@ def validate_assets(assets, tag, *, draft):
                 'Unexpected browser download URL')
         require(type(asset.get('id')) is int and asset['id'] > 0
                 and isinstance(asset.get('name'), str) and asset['name']
-                and type(asset.get('size')) is int and 0 < asset['size'] <= MAX_APK
+                and type(asset.get('size')) is int
+                and (0 < asset['size'] <= MAX_APK if name == apk else asset['size'] == 67 + len(apk))
                 and asset.get('state') == 'uploaded', 'Invalid or incomplete release asset; refusing replacement')
         require(asset['name'] not in names and asset['id'] not in ids, 'Duplicate release asset')
         names.add(asset['name'])
@@ -175,7 +198,7 @@ def validate_assets(assets, tag, *, draft):
     return assets
 
 
-def release_state(meta, tag, source, expected_sha=None):
+def release_state(meta, tag, source):
     # GET-by-tag is documented for published releases; drafts can have an
     # untagged HTML URL despite the correct pending tag_name. Enumerate all pages.
     releases = api_list(f'{repository()}/releases')
@@ -184,12 +207,12 @@ def release_state(meta, tag, source, expected_sha=None):
     require(len(matches) <= 1, 'Ambiguous releases for tag; refusing publication')
     if not matches:
         return None
-    release = validate_release(matches[0], meta, tag, source, expected_sha)
+    release = validate_release(matches[0], meta, tag, source)
     return dict(release, assets=release_assets(release))
 
 
-def release_by_id(release_id, meta, tag, source, expected_sha=None):
-    release = validate_release(api(f'{repository()}/releases/{release_id}'), meta, tag, source, expected_sha)
+def release_by_id(release_id, meta, tag, source):
+    release = validate_release(api(f'{repository()}/releases/{release_id}'), meta, tag, source)
     require(release['id'] == release_id, 'Release ID changed')
     return dict(release, assets=release_assets(release))
 
@@ -212,10 +235,13 @@ def recover(meta, tag, source, work):
         local = work / apk['name']
         download_asset(apk, local)
         verify_apk(meta, local)
-        sha = sha256_from_notes(release['body'])
-        require(release['draft'] or sha is not None, 'Published release missing notes SHA-256')
-        if sha is not None:
-            require(sha == digest(local), 'Recovered notes SHA-256 mismatch')
+        sidecar = next((a for a in release['assets'] if a['name'] == apk['name'] + '.sha256'), None)
+        require(release['draft'] or sidecar is not None, 'Published release missing checksum sidecar')
+        if sidecar is not None:
+            checksum = work / sidecar['name']
+            download_asset(sidecar, checksum)
+            require(checksum.read_bytes() == sidecar_text(digest(local), local.name).encode('utf-8'),
+                    'Recovered checksum sidecar mismatch')
     elif release:
         require(release['draft'], 'Published release missing APK; refusing rebuild')
         require(not release['assets'], 'Draft has assets but no APK; refusing divergent rebuild')
@@ -268,24 +294,24 @@ def check_assets(release, names, work):
 
 def publish_release(meta, tag, source, work):
     apk, size, sha = approved_artifact(meta, work)
-    expected_notes = notes_with_sha256(meta['notes'], sha)
+    sidecar = write_sidecar(work, apk.name, sha)
     check_history(meta, tag)
-    release = release_state(meta, tag, source, sha)
+    release = release_state(meta, tag, source)
     if release is None:
         try:
             created = api(f'{repository()}/releases', 'POST', dict(
                 tag_name=tag, target_commitish=source, name=f'Trove {tag}',
-                body=expected_notes, draft=True, prerelease=meta['prerelease']))
+                body=meta['notes'], draft=True, prerelease=meta['prerelease']))
         except APIError:
             # Creation can succeed server-side even if the response is lost.
-            release = release_state(meta, tag, source, sha)
+            release = release_state(meta, tag, source)
             if release is None:
                 raise
         else:
-            created = validate_release(created, meta, tag, source, sha)
+            created = validate_release(created, meta, tag, source)
             require(created['draft'], 'Create did not return a draft')
-            release = release_by_id(created['id'], meta, tag, source, sha)
-    names = (apk.name,)
+            release = release_by_id(created['id'], meta, tag, source)
+    names = (apk.name, sidecar.name)
     for name in names:
         if any(a['name'] == name for a in release['assets']):
             check_assets(release, (name,), work)
@@ -294,7 +320,7 @@ def publish_release(meta, tag, source, work):
             # Address uploads and edits by ID, never by a tag or HTML pseudo-tag.
             api(f'https://uploads.github.com/{repository()}/releases/{release["id"]}/assets?name={quote(name)}',
                 'POST', upload=work / name)
-    release = release_by_id(release['id'], meta, tag, source, sha)
+    release = release_by_id(release['id'], meta, tag, source)
     check_assets(release, names, work)  # Read back exact uploaded bytes before un-drafting.
     if release['draft']:
         check_history(meta, tag)
@@ -302,7 +328,7 @@ def publish_release(meta, tag, source, work):
         settings = {'draft': False, 'prerelease': meta['prerelease'],
                     'make_latest': 'false' if meta['prerelease'] else 'true'}
         api(f'{repository()}/releases/{release["id"]}', 'PATCH', settings)
-        published = release_by_id(release['id'], meta, tag, source, sha)
+        published = release_by_id(release['id'], meta, tag, source)
         require(not published['draft'], 'Release remains draft after publication')
         check_assets(published, names, work)
         (work / 'promoted').touch()
@@ -316,28 +342,6 @@ def version_code(body):
     match = re.fullmatch(r'Android-Version-Code: ([1-9][0-9]{0,18})', lines[-1])
     require(match is not None and int(match[1]) <= 2**63 - 1, 'Invalid Android-Version-Code trailer')
     return int(match[1])
-
-
-def sha256_from_notes(body):
-    require(isinstance(body, str), 'Invalid release body')
-    lines = body.replace('\r\n', '\n').rstrip('\n').split('\n')
-    count = sum(line.lstrip().startswith('SHA-256:') for line in lines)
-    if count == 0:
-        return None
-    version_code(body)
-    match = re.fullmatch(r'SHA-256: ([0-9a-f]{64})', lines[-2]) if len(lines) >= 2 else None
-    require(count == 1 and match is not None, 'Invalid SHA-256 line in release notes')
-    return match[1]
-
-
-def notes_with_sha256(notes, sha):
-    require(isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{64}', sha), 'Invalid SHA-256 digest')
-    version_code(notes)
-    require(sha256_from_notes(notes) is None, 'Release notes already contain SHA-256')
-    body = notes.replace('\r\n', '\n')
-    stripped = body.rstrip('\n')
-    prefix, separator, trailer = stripped.rpartition('\n')
-    return f'{prefix}{separator}SHA-256: {sha}\n{trailer}' + body[len(stripped):]
 
 
 def check_history(meta, tag):
@@ -408,12 +412,16 @@ def public_json(url):
 
 def verify_public(meta, tag, source, work):
     apk, size, sha = approved_artifact(meta, work)
-    release = validate_release(public_json(f'{PUBLIC_API}/tags/{tag}'), meta, tag, source, sha)
+    release = validate_release(public_json(f'{PUBLIC_API}/tags/{tag}'), meta, tag, source)
     require(not release['draft'], 'Public release is a draft')
     assets = {a['name']: a for a in validate_assets(release.get('assets'), tag, draft=release['draft'])}
-    require(set(assets) == {apk.name} and assets[apk.name]['size'] == size,
+    checksum_name = sidecar_name(meta['versionName'])
+    expected_checksum = sidecar_text(sha, apk.name).encode('utf-8')
+    require(set(assets) == {apk.name, checksum_name} and assets[apk.name]['size'] == size
+            and assets[checksum_name]['size'] == len(expected_checksum),
             'Public release asset names or sizes differ')
-    require(sha256_from_notes(release['body']) == sha, 'Public notes SHA-256 differs')
+    require(public_fetch(assets[checksum_name]['browser_download_url'], len(expected_checksum)) == expected_checksum,
+            'Public checksum sidecar differs')
     dest = work / ('public-' + apk.name)
     public_fetch(assets[apk.name]['browser_download_url'], size, dest)
     require(dest.stat().st_size == size and digest(dest) == sha, 'Public APK differs')
@@ -474,7 +482,7 @@ def main():
             summary.write(f'\nSource: https://github.com/{REPOSITORY}/commit/{source}\n'
                           f'\nTag: https://github.com/{REPOSITORY}/tree/{tag}\n'
                           f'\nRelease: {RELEASES}/tag/{tag}\n'
-                          f'\nAPK: {apk.name} ({size} bytes)\n\nSHA-256: `{sha}`\n'
+                          f'\nAPK: {apk.name} ({size} bytes)\nChecksum: {sidecar_name(meta["versionName"])}\n\nSHA-256: `{sha}`\n'
                           f'\nSigner SHA-256: `{CERT}`\n')
 
 

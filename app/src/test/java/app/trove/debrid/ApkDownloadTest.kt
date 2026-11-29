@@ -30,7 +30,7 @@ class ApkDownloadTest {
         var closed = false
         override fun close() { input.close(); closed = true }
     }
-    @Test fun checksumReturnsNotesHashWithoutNetwork() = runTest {
+    @Test fun checksumReturnsDigestHashWithoutNetwork() = runTest {
         val download = ApkDownload(UpdateStream { throw AssertionError("Unexpected checksum fetch") })
         assertEquals(release.sha256, download.checksum(release))
     }
@@ -48,7 +48,7 @@ class ApkDownloadTest {
         assertEquals(UpdateIssue.ASSETS, (result.exceptionOrNull() as UpdateException).issue)
     }
 
-    @Test fun checksumRejectsInvalidNotesHashWithoutNetwork() = runTest {
+    @Test fun checksumRejectsInvalidDigestHashWithoutNetwork() = runTest {
         val download = ApkDownload(UpdateStream { throw AssertionError("Unexpected checksum fetch") })
         val result = runCatching { download.checksum(release.copy(sha256 = release.sha256.uppercase())) }
         assertEquals(UpdateIssue.MANIFEST, (result.exceptionOrNull() as UpdateException).issue)

@@ -12,7 +12,7 @@ class InvalidReleaseAssets : IllegalArgumentException()
 object ReleaseManifestParser {
     private val codeLine = Regex("Android-Version-Code: ([1-9][0-9]*)")
 
-    private val hashLine = Regex("SHA-256: ([0-9a-f]{64})")
+    private val digestPattern = Regex("sha256:([0-9a-f]{64})")
 
     fun parse(text: String, channel: UpdateChannel): List<LatestRelease> {
         require(text.toByteArray(Charsets.UTF_8).size <= UpdatePolicy.MAX_MANIFEST_BYTES)
@@ -46,8 +46,11 @@ object ReleaseManifestParser {
                         val asset = mutableMapOf<String, String>()
                         readFields {
                             when (it) {
-                                "name", "state", "browser_download_url" ->
-                                    if (peek() == JsonToken.STRING) asset[it] = nextString() else skipValue()
+                                "name", "state", "browser_download_url", "digest" ->
+                                    if (peek() == JsonToken.STRING) asset[it] = nextString() else {
+                                        if (it == "digest") asset[it] = ""
+                                        skipValue()
+                                    }
                                 "size" -> if (peek() == JsonToken.NUMBER) asset[it] = nextString() else skipValue()
                                 else -> skipValue()
                             }
@@ -69,11 +72,6 @@ object ReleaseManifestParser {
         val lines = fields.getValue("body").replace("\r\n", "\n").trimEnd('\n').split('\n')
         require(lines.count { it.trimStart().startsWith("Android-Version-Code") } == 1)
         val code = requireNotNull(codeLine.matchEntire(lines.last())).groupValues[1].toLong()
-        val hashCount = lines.count { it.trimStart().startsWith("SHA-256:") }
-        val hash = if (hashCount == 0) "" else {
-            require(hashCount == 1 && lines.size >= 2)
-            requireNotNull(hashLine.matchEntire(lines[lines.lastIndex - 1])).groupValues[1]
-        }
         val name = "Trove-$tag.apk"
         fun asset(expected: String, sizeRange: LongRange): Pair<String, Long> {
             val match = assets.singleOrNull { it["name"] == expected } ?: throw InvalidReleaseAssets()
@@ -85,12 +83,15 @@ object ReleaseManifestParser {
             return url to size
         }
         val (apk, size) = asset(name, 1..UpdatePolicy.MAX_APK_BYTES)
+        val digest = assets.single { it["name"] == name }["digest"]
+        val hash = if (digest == null) "" else
+            digestPattern.matchEntire(digest)?.groupValues?.get(1) ?: throw InvalidReleaseAssets()
         val checksumSize = (67 + name.length).toLong()
         val checksumName = "$name.sha256"
         val checksumUrl = if (assets.any { it["name"] == checksumName }) {
             asset(checksumName, checksumSize..checksumSize).first
         } else ""
-        val notes = lines.dropLast(1 + hashCount).joinToString("\n").trimEnd()
+        val notes = lines.dropLast(1).joinToString("\n").trimEnd()
         return LatestRelease(tag.drop(1), code, apk, hash, notes, size, tag, checksumUrl)
     }
 
