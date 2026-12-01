@@ -24,7 +24,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.blur.BlurRadiusSpec
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -259,23 +262,36 @@ internal fun rememberPoster(
 }
 
 @Composable
-internal fun MetadataPoster(poster: PosterPresentation, size: DpSize) {
+internal fun MetadataPoster(
+    poster: PosterPresentation,
+    size: DpSize,
+    blurRadiusSpec: BlurRadiusSpec? = null,
+) {
     val retryLabel = stringResource(R.string.retry_poster)
     val retryModifier = poster.onRetry?.let { onRetry ->
         Modifier.clickable(role = Role.Button, onClickLabel = retryLabel, onClick = onRetry)
     } ?: Modifier
     val failed = poster.onRetry != null
     val bitmap = poster.bitmap
+    val shape = MaterialTheme.shapes.extraSmall
     Surface(
-        shape = MaterialTheme.shapes.extraSmall,
+        shape = shape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         modifier = Modifier.size(size).then(retryModifier),
     ) {
         Box(contentAlignment = Alignment.Center) {
             val tint = MaterialTheme.colorScheme.onSurfaceVariant
             if (bitmap != null) {
-                Image(bitmap.asImageBitmap(), contentDescription = null,
-                    modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                val imageModifier = Modifier.fillMaxSize()
+                Image(
+                    bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = if (blurRadiusSpec == null) imageModifier else imageModifier.blur(
+                        blurRadiusSpec = blurRadiusSpec,
+                        edgeTreatment = BlurredEdgeTreatment(shape),
+                    ),
+                    contentScale = ContentScale.Crop,
+                )
                 if (failed) {
                     Surface(
                         modifier = Modifier.align(Alignment.BottomEnd),

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
@@ -47,8 +48,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -146,7 +147,7 @@ fun DownloadsScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     // Observe offsets only once a fling settles, not on every scroll frame.
     val settledPosition by remember(listState, pagerState) {
-        derivedStateOf {
+        computedStateOf {
             if (listState.isScrollInProgress || pagerState.isScrollInProgress) null
             else listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
         }
@@ -176,7 +177,7 @@ fun DownloadsScreen(
     val visible = visibleByTab.getValue(selectedTab)
     val hasVisibleDownloads = visible.isNotEmpty()
     val showGoToTop by remember(listState, hasVisibleDownloads) {
-        derivedStateOf {
+        computedStateOf {
             shouldShowGoToTop(hasVisibleDownloads, listState.firstVisibleItemIndex,
                 listState.firstVisibleItemScrollOffset)
         }
@@ -444,6 +445,7 @@ fun DownloadsScreen(
                             } else {
                                 LazyColumn(
                                     state = listStates.getValue(tab),
+                                    cacheWindow = LazyLayoutCacheWindow(aheadFraction = 0.25f, behindFraction = 0.1f),
                                     contentPadding = PaddingValues(start = TroveSpace.medium, end = TroveSpace.medium, top = TroveSpace.small, bottom = TroveSize.downloadsBottomPadding),
                                     modifier = Modifier.fillMaxSize().onGloballyPositioned {
                                         listPositions[tab] = it.localToRoot(Offset.Zero)

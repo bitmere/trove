@@ -62,7 +62,11 @@ tasks.configureEach {
 
 android {
     namespace = "app.trove.debrid"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "app.trove.debrid"
@@ -70,6 +74,9 @@ android {
         targetSdk = 34
         versionCode = releaseVersion.getProperty("versionCode").toInt()
         versionName = publicVersion
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["androidx.compose.ui.test.failure.isScreenshotCaptureEnabled"] = "true"
+        testInstrumentationRunnerArguments["androidx.compose.ui.test.failure.isUiHierarchyCaptureEnabled"] = "true"
     }
 
     testOptions.unitTests.isIncludeAndroidResources = true
