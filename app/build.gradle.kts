@@ -62,7 +62,11 @@ tasks.configureEach {
 
 android {
     namespace = "app.trove.debrid"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "app.trove.debrid"

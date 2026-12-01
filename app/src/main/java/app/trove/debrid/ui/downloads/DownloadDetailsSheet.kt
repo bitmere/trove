@@ -16,6 +16,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.blur.BlurRadiusSpec
+import androidx.compose.ui.graphics.blur.BlurStop
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -126,7 +128,7 @@ internal fun DownloadDetailsSheet(
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
                             val size = detailsPosterSize(maxWidth, LocalDensity.current.fontScale)
                             Row(horizontalArrangement = Arrangement.spacedBy(TroveSpace.medium)) {
-                                MetadataPoster(poster, size)
+                                MetadataPoster(poster, size, blurRadiusSpec = DetailsPosterBlur)
                                 Column(Modifier.weight(1f)) { DetailsTitle(title, subtitle) }
                             }
                         }
@@ -375,6 +377,15 @@ private fun MetadataLine(text: String, maxLines: Int = Int.MAX_VALUE) {
     )
 }
 
+
+private val DetailsPosterBlur = BlurRadiusSpec.verticalGradient(
+    stops = listOf(
+        BlurStop(fraction = 0f, radius = 0.dp),
+        BlurStop(fraction = 0.5f, radius = 0.dp),
+        BlurStop(fraction = 0.75f, radius = 9.dp),
+        BlurStop(fraction = 1f, radius = 18.dp),
+    ),
+)
 
 internal fun detailsPosterSize(availableWidth: Dp, fontScale: Float): DpSize =
     if (availableWidth < 300.dp || fontScale >= 1.3f) DpSize(64.dp, 96.dp) else DpSize(80.dp, 120.dp)
