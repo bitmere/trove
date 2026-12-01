@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.44 — 2026-12-01
+
+- Jetpack Compose 1.13 (PR 87): BOM 2026.11.01 with compileSdk 37.1. The details-sheet poster now uses progressive blur, sharp at the top fading to blur at the bottom, and the sheet itself blurs the library behind it on API 31+ devices outside low-RAM, with the scrim carrying the separation elsewhere. The library list prefetches with LazyLayoutCacheWindow, scroll-derived state uses computedStateOf, and UI test failures now capture a screenshot and the UI hierarchy in CI.
+
 ## 0.1.43 — 2026-11-24
 
 - TMDB manual input and similar release-name cases (PR 80): bare-number titles (418, 1917, 300) are now searched as titles instead of being parsed as TMDB ids, two-letter titles work in manual search, site banners are stripped from release names, the year is kept, and HDTS/DVDScr act as title boundaries. Limit: the 418 download itself may still not auto-enrich (no year, '418 TRUE' remains) — pull-to-refresh retries it.
