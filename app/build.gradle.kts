@@ -74,6 +74,9 @@ android {
         targetSdk = 34
         versionCode = releaseVersion.getProperty("versionCode").toInt()
         versionName = publicVersion
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["androidx.compose.ui.test.failure.isScreenshotCaptureEnabled"] = "true"
+        testInstrumentationRunnerArguments["androidx.compose.ui.test.failure.isUiHierarchyCaptureEnabled"] = "true"
     }
 
     testOptions.unitTests.isIncludeAndroidResources = true

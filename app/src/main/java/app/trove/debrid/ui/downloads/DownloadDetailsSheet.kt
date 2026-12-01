@@ -1,5 +1,7 @@
 package app.trove.debrid.ui.downloads
 
+import android.os.Build
+import android.view.WindowManager
 import app.trove.debrid.R
 import androidx.compose.ui.res.stringResource
 
@@ -29,10 +31,40 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.window.DialogWindowProvider
 import app.trove.debrid.core.*
+import app.trove.debrid.ui.rememberBackdropBlurEnabled
 import app.trove.debrid.ui.theme.TroveSpace
 import java.util.Locale
+
+private val DetailsBackdropBlurRadius = 8.dp
+
+@Composable
+private fun DetailsSheetBackdropBlur() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !rememberBackdropBlurEnabled()) return
+
+    // Material 3 exposes the dialog window, but its sheet properties have no blur options.
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
+    val radiusPx = with(LocalDensity.current) { DetailsBackdropBlurRadius.roundToPx() }
+    DisposableEffect(window, radiusPx) {
+        val flag = WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        val originalFlags = window.attributes.flags
+        val originalRadius = window.attributes.blurBehindRadius
+        // Android suspends cross-window blur when unavailable. Material's scrim remains visible.
+        window.attributes = window.attributes.apply {
+            flags = flags or flag
+            blurBehindRadius = radiusPx
+        }
+        onDispose {
+            window.attributes = window.attributes.apply {
+                flags = (flags and flag.inv()) or (originalFlags and flag)
+                blurBehindRadius = originalRadius
+            }
+        }
+    }
+}
 
 internal data class DownloadDetailsState(
     val metadata: MediaMetadata?,
@@ -110,6 +142,7 @@ internal fun DownloadDetailsSheet(
             Box(Modifier.padding(top = top)) { BottomSheetDefaults.DragHandle() }
         },
     ) {
+        DetailsSheetBackdropBlur()
         val listInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
         LazyColumn(
             modifier = Modifier.fillMaxWidth().windowInsetsPadding(listInsets),
