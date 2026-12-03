@@ -30,17 +30,27 @@ jobs:
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          sdkmanager --list --channel=0 > "$RUNNER_TEMP/trove-sdk-packages.txt"
-          tag=default
-          if ! grep -Fq 'system-images;android-37;default;x86_64' "$RUNNER_TEMP/trove-sdk-packages.txt"; then
-            tag=google_apis
+          sdkmanager --list --channel=3 > "$RUNNER_TEMP/trove-sdk-packages.txt"
+          awk -F'|' '
+            $1 ~ /system-images;android-(37([.][0-9]+|-ext[0-9]+)?|CinnamonBun);/ && $1 ~ /;x86_64[[:space:]]*$/ {
+              gsub(/^[[:space:]]+|[[:space:]]+$/, "", $1)
+              print $1
+            }' "$RUNNER_TEMP/trove-sdk-packages.txt" | sort -u > "$RUNNER_TEMP/trove-images.txt"
+          cat "$RUNNER_TEMP/trove-images.txt"
+          image="$(awk '/;default;/{print; exit}' "$RUNNER_TEMP/trove-images.txt")"
+          if [[ -z "$image" ]]; then image="$(awk '/;google_apis;/{print; exit}' "$RUNNER_TEMP/trove-images.txt")"; fi
+          if [[ -z "$image" ]]; then image="$(head -n 1 "$RUNNER_TEMP/trove-images.txt")"; fi
+          if [[ -z "$image" ]]; then
+            echo 'No x86_64 API 37 image in SDK manager. Available newer images:'
+            grep -E 'system-images;android-(3[5-9]|[A-Za-z])' "$RUNNER_TEMP/trove-sdk-packages.txt" | tail -50 || true
+            exit 1
           fi
-          image="system-images;android-37;$tag;x86_64"
-          grep -F "$image" "$RUNNER_TEMP/trove-sdk-packages.txt"
-          sdkmanager --install 'platform-tools' 'emulator' "$image"
+          IFS=';' read -r family platform tag abi <<< "$image"
+          sdkmanager --channel=3 --install "$image"
+          sdkmanager --channel=0 --install 'platform-tools' 'emulator'
           export ANDROID_AVD_HOME="$RUNNER_TEMP/trove-avds"
           mkdir -p "$ANDROID_AVD_HOME/trove-api37.avd"
-          printf 'avd.ini.encoding=UTF-8\npath=%s/trove-api37.avd\ntarget=android-37\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/trove-api37.ini"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/trove-api37.avd\ntarget=%s\n' "$ANDROID_AVD_HOME" "$platform" > "$ANDROID_AVD_HOME/trove-api37.ini"
           cat > "$ANDROID_AVD_HOME/trove-api37.avd/config.ini" <<AVD
           AvdId=trove-api37
           abi.type=x86_64
@@ -50,7 +60,7 @@ jobs:
           hw.lcd.height=960
           hw.lcd.width=540
           hw.ramSize=4096
-          image.sysdir.1=system-images/android-37/$tag/x86_64/
+          image.sysdir.1=system-images/$platform/$tag/$abi/
           tag.id=$tag
           disk.dataPartition.size=2G
           AVD
