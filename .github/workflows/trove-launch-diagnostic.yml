@@ -32,9 +32,26 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           image='system-images;android-34;default;x86_64'
           sdkmanager --install 'platform-tools' 'emulator' "$image"
-          echo no | avdmanager create avd --force --name trove-api34 --package "$image"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/trove-avds"
+          mkdir -p "$ANDROID_AVD_HOME/trove-api34.avd"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/trove-api34.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/trove-api34.ini"
+          cat > "$ANDROID_AVD_HOME/trove-api34.avd/config.ini" <<'AVD'
+          AvdId=trove-api34
+          abi.type=x86_64
+          hw.cpu.arch=x86_64
+          hw.cpu.ncore=2
+          hw.lcd.density=320
+          hw.lcd.height=960
+          hw.lcd.width=540
+          hw.ramSize=2560
+          image.sysdir.1=system-images/android-34/default/x86_64/
+          tag.id=default
+          disk.dataPartition.size=2G
+          AVD
+          emulator -list-avds | grep -Fx trove-api34
+          adb start-server
           emulator -avd trove-api34 -accel on -no-metrics -no-window -no-audio -no-snapshot \
-            -no-boot-anim -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/trove-emulator.log" 2>&1 &
+            -no-boot-anim -gpu swiftshader -port 5554 > "$RUNNER_TEMP/trove-emulator.log" 2>&1 &
           emu_pid=$!
           cleanup() {
             status=$?
@@ -43,7 +60,16 @@ jobs:
           }
           trap cleanup EXIT
           a() { adb -s emulator-5554 "$@"; }
-          timeout 180 adb -s emulator-5554 wait-for-device
+          online=0
+          for attempt in $(seq 1 90); do
+            kill -0 "$emu_pid"
+            if [[ "$(adb -s emulator-5554 get-state 2>/dev/null || true)" == device ]]; then
+              online=1
+              break
+            fi
+            sleep 2
+          done
+          test "$online" = 1
           booted=0
           for attempt in $(seq 1 100); do
             if [[ "$(timeout 8 adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] &&
