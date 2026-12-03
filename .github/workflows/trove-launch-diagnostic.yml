@@ -1,0 +1,93 @@
+name: Trove signed APK launch diagnostic
+
+on:
+  push:
+    branches: [diagnostics/trove-044-launch]
+    paths: [.github/workflows/trove-launch-diagnostic.yml]
+
+permissions: {}
+
+jobs:
+  launch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Verify both official release APKs
+        shell: bash
+        run: |
+          for v in 43 44; do
+            curl --fail --show-error --silent --location --retry 3 --max-time 120 \
+              "https://github.com/bitmere/trove/releases/download/v0.1.$v/Trove-v0.1.$v.apk" \
+              -o "v$v.apk"
+          done
+          sha256sum -c <<'CHECKSUMS'
+          94485186890e45064e8dcf4461574f7288888bf3cbf557d633638d5e7c0f8957  v43.apk
+          aad46c380ac1148ced78ddbcc60550bb7947ab4a9ff774fd6c9a3ea41c07790c  v44.apk
+          CHECKSUMS
+      - name: Boot Android 14 with hardware acceleration and test launches
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image='system-images;android-34;default;x86_64'
+          sdkmanager --install 'platform-tools' 'emulator' "$image"
+          echo no | avdmanager create avd --force --name trove-api34 --package "$image"
+          emulator -avd trove-api34 -accel on -no-metrics -no-window -no-audio -no-snapshot \
+            -no-boot-anim -gpu swiftshader_indirect -port 5554 > "$RUNNER_TEMP/trove-emulator.log" 2>&1 &
+          emu_pid=$!
+          cleanup() {
+            status=$?
+            if (( status != 0 )); then tail -50 "$RUNNER_TEMP/trove-emulator.log"; fi
+            kill "$emu_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          a() { adb -s emulator-5554 "$@"; }
+          timeout 180 adb -s emulator-5554 wait-for-device
+          booted=0
+          for attempt in $(seq 1 100); do
+            if [[ "$(timeout 8 adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] &&
+                timeout 8 adb -s emulator-5554 shell cmd package path android | grep -q '^package:'; then
+              booted=1
+              break
+            fi
+            kill -0 "$emu_pid"
+            sleep 2
+          done
+          test "$booted" = 1
+          a shell input keyevent 82
+          printf 'SDK: '; a shell getprop ro.build.version.sdk
+          printf 'ABI: '; a shell getprop ro.product.cpu.abi
+
+          app=app.trove.debrid
+          launch() {
+            label="$1"
+            echo "===== $label ====="
+            a shell am force-stop "$app"
+            a logcat -b crash -c
+            a shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER "$app"
+            started="$(timeout 45 adb -s emulator-5554 shell am start -W -n "$app/.MainActivity" 2>&1)" || true
+            printf '%s\n' "$started"
+            sleep 15
+            pid="$(a shell pidof "$app" | tr -d '\r')" || true
+            foreground="$(a shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity|ResumedActivity:' || true)"
+            printf 'Process after 15 seconds: %s\n%s\n' "$pid" "$foreground"
+            echo "--- Android crash buffer ---"
+            crash="$(a logcat -b crash -d -v brief)"
+            printf '%s\n' "$crash"
+            if [[ -z "$pid" || "$foreground" != *"$app"* || "$crash" == *"$app"* || "$started" != *'Status: ok'* ]]; then
+              echo "RESULT: $label did not stay open"
+              return 1
+            fi
+            echo "RESULT: $label stayed open; no Trove crash in buffer"
+          }
+
+          failed=0
+          timeout 90 adb -s emulator-5554 install v43.apk
+          launch 'v0.1.43 clean baseline' || failed=1
+          timeout 90 adb -s emulator-5554 install -r v44.apk
+          launch 'v0.1.44 in-place update' || failed=1
+          timeout 90 adb -s emulator-5554 uninstall "$app"
+          timeout 90 adb -s emulator-5554 install v44.apk
+          launch 'v0.1.44 clean install' || failed=1
+          exit "$failed"
