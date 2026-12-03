@@ -24,33 +24,39 @@ jobs:
           94485186890e45064e8dcf4461574f7288888bf3cbf557d633638d5e7c0f8957  v43.apk
           aad46c380ac1148ced78ddbcc60550bb7947ab4a9ff774fd6c9a3ea41c07790c  v44.apk
           CHECKSUMS
-      - name: Boot Android 14 with hardware acceleration and test launches
+      - name: Boot Android 17 with hardware acceleration and test launches
         shell: bash
         run: |
           test -c /dev/kvm
           sudo chmod a+rw /dev/kvm
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-          image='system-images;android-34;default;x86_64'
+          sdkmanager --list --channel=0 > "$RUNNER_TEMP/trove-sdk-packages.txt"
+          tag=default
+          if ! grep -Fq 'system-images;android-37;default;x86_64' "$RUNNER_TEMP/trove-sdk-packages.txt"; then
+            tag=google_apis
+          fi
+          image="system-images;android-37;$tag;x86_64"
+          grep -F "$image" "$RUNNER_TEMP/trove-sdk-packages.txt"
           sdkmanager --install 'platform-tools' 'emulator' "$image"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/trove-avds"
-          mkdir -p "$ANDROID_AVD_HOME/trove-api34.avd"
-          printf 'avd.ini.encoding=UTF-8\npath=%s/trove-api34.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/trove-api34.ini"
-          cat > "$ANDROID_AVD_HOME/trove-api34.avd/config.ini" <<'AVD'
-          AvdId=trove-api34
+          mkdir -p "$ANDROID_AVD_HOME/trove-api37.avd"
+          printf 'avd.ini.encoding=UTF-8\npath=%s/trove-api37.avd\ntarget=android-37\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/trove-api37.ini"
+          cat > "$ANDROID_AVD_HOME/trove-api37.avd/config.ini" <<AVD
+          AvdId=trove-api37
           abi.type=x86_64
           hw.cpu.arch=x86_64
           hw.cpu.ncore=2
           hw.lcd.density=320
           hw.lcd.height=960
           hw.lcd.width=540
-          hw.ramSize=2560
-          image.sysdir.1=system-images/android-34/default/x86_64/
-          tag.id=default
+          hw.ramSize=4096
+          image.sysdir.1=system-images/android-37/$tag/x86_64/
+          tag.id=$tag
           disk.dataPartition.size=2G
           AVD
-          emulator -list-avds | grep -Fx trove-api34
+          emulator -list-avds | grep -Fx trove-api37
           adb start-server
-          emulator -avd trove-api34 -accel on -no-metrics -no-window -no-audio -no-snapshot \
+          emulator -avd trove-api37 -accel on -no-metrics -no-window -no-audio -no-snapshot \
             -no-boot-anim -gpu swiftshader -port 5554 > "$RUNNER_TEMP/trove-emulator.log" 2>&1 &
           emu_pid=$!
           cleanup() {
@@ -82,7 +88,9 @@ jobs:
           done
           test "$booted" = 1
           a shell input keyevent 82
-          printf 'SDK: '; a shell getprop ro.build.version.sdk
+          sdk="$(a shell getprop ro.build.version.sdk | tr -d '\r')"
+          echo "SDK: $sdk"
+          test "$sdk" = 37
           printf 'ABI: '; a shell getprop ro.product.cpu.abi
 
           app=app.trove.debrid
