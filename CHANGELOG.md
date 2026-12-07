@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.46 — 2026-12-08
+
+- Launch crash fix (PR 90): 0.1.44 crashed on launch once a saved API key loaded download rows, because a year-matching pattern in MediaMetadata ended with an unescaped `}` that Android's regex rejects at class init. The pattern is escaped, and a new emulator regression test covers a brace-wrapped year.
+
 ## 0.1.44 — 2026-12-01
 
 - Jetpack Compose 1.13 (PR 87): BOM 2026.11.01 with compileSdk 37.1. The details-sheet poster now uses progressive blur, sharp at the top fading to blur at the bottom, and the sheet itself blurs the library behind it on API 31+ devices outside low-RAM, with the scrim carrying the separation elsewhere. The library list prefetches with LazyLayoutCacheWindow, scroll-derived state uses computedStateOf, and UI test failures now capture a screenshot and the UI hierarchy in CI.
