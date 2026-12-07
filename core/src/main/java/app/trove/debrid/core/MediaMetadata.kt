@@ -139,7 +139,7 @@ private val domainBanner = Regex(
 )
 private val normalizedBanner = Regex("(?i)^www +([a-z0-9-]+) +[a-z]{2,} +- +")
 private val bracketGroup = Regex("\\[[^]]*]")
-private val groupedYear = Regex("(?:\\(\\s*(?:19|20)\\d{2}\\s*\\)|\\[\\s*(?:19|20)\\d{2}\\s*]|\\{\\s*(?:19|20)\\d{2}\\s*})")
+private val groupedYear = Regex("(?:\\(\\s*(?:19|20)\\d{2}\\s*\\)|\\[\\s*(?:19|20)\\d{2}\\s*]|\\{\\s*(?:19|20)\\d{2}\\s*\\})")
 private val wrappers = Regex("[(){}\\[\\]]")
 private val whitespace = Regex("\\s+")
 

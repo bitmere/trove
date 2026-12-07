@@ -68,11 +68,20 @@ class MediaMetadataTest {
         }
     }
 
+    @Test fun `only wrapped four digit release years outrank a later bare year`() {
+        // This JVM test verifies matching behavior. It cannot catch Android's ICU syntax failure.
+        for (token in listOf("(2020)", "[2020]", "{2020}", "( 2020 )", "[ 2020 ]", "{ 2020 }")) {
+            assertEquals(token, MediaQuery("Film", 2020, null), parseMediaName("Film $token 2021 1080p"))
+        }
+        for (token in listOf("{20}", "(1899)", "{abcd}", "2020")) {
+            assertEquals(token, 2021, parseMediaName("Film $token 2021 1080p").year)
+        }
+    }
+
     @Test fun `prefers first standalone grouped year and otherwise last bare year`() {
         for (year in listOf("(2026)", "[2026]", "{2026}", "( 2026 )")) {
             assertEquals(MediaQuery("Film", 2026, null), parseMediaName("Film $year Telugu HQ HDTS"))
         }
-        assertEquals(MediaQuery("Film", 2020, null), parseMediaName("Film (2020) 2021 1080p"))
         assertEquals(MediaQuery("Film", 2020, null), parseMediaName("Film (2020) [2021] 1080p"))
         assertEquals(MediaQuery("Film 2020", 2021, null), parseMediaName("Film 2020 2021 1080p"))
         val variants = mediaQueryVariants("Blade.Runner.2049.(Hindi.Dubbed.2024).2017.1080p.mkv")
