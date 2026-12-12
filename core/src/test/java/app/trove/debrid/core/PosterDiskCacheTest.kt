@@ -123,4 +123,42 @@ class PosterDiskCacheTest {
         assertEquals(other, posterCacheKey(other))
     }
 
+    @Test fun `opening details upgrades a cached thumbnail only once without replacing it`() = runBlocking {
+        val small = "https://image.tmdb.org/t/p/w185/movie.jpg"
+        val large = "https://image.tmdb.org/t/p/w500/movie.jpg"
+        val disk = PosterDiskCache(folder.root)
+        disk.put(small, byteArrayOf(1))
+        val calls = mutableListOf<String>()
+        val source = PosterSource(disk, { calls += it; byteArrayOf(2) }) { it.single().toInt() }
+        assertEquals(1, source.load(small))
+        assertEquals(2, source.load(small, detail = true))
+        assertEquals(2, source.load(small, detail = true))
+        assertEquals(1, source.load(small))
+        assertEquals(listOf(large), calls)
+    }
+
+    @Test fun `missing thumbnail tries another size once and reuses it for both surfaces`() = runBlocking {
+        val small = "https://image.tmdb.org/t/p/w185/movie.jpg"
+        val large = "https://image.tmdb.org/t/p/w500/movie.jpg"
+        val calls = mutableListOf<String>()
+        val source = PosterSource(PosterDiskCache(folder.root), {
+            calls += it
+            if (it == small) throw DebridError.Provider("http404", "")
+            image
+        }, ::decode)
+        assertEquals("poster", source.load(small))
+        assertEquals("poster", source.load(small))
+        assertEquals("poster", source.load(small, detail = true))
+        assertEquals(listOf(small, large), calls)
+    }
+
+    @Test fun `details reuse other hosts unchanged and reject signed urls`() = runBlocking {
+        val other = "https://example.org/t/p/w185/movie.jpg"
+        val calls = mutableListOf<String>()
+        val source = PosterSource(PosterDiskCache(folder.root), { calls += it; image }, ::decode)
+        assertEquals("poster", source.load(other))
+        assertEquals("poster", source.load(other, detail = true))
+        assertNull(source.load("https://image.tmdb.org/t/p/w185/movie.jpg?token=private", detail = true))
+        assertEquals(listOf(other), calls)
+    }
 }

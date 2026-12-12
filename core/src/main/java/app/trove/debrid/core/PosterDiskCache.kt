@@ -12,6 +12,7 @@ class PosterDiskCache(
 ) {
     companion object {
         const val MAX_ENTRY_BYTES = 4 * 1024 * 1024
+        private const val HEX = "0123456789abcdef"
         private val keyPattern = Regex("[0-9a-f]{64}")
     }
 
@@ -20,8 +21,13 @@ class PosterDiskCache(
     }.getOrDefault(0L)
 
     private fun file(url: String): File? = publicPosterUrl(url)?.let {
-        val key = MessageDigest.getInstance("SHA-256").digest(it.toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+        val hash = MessageDigest.getInstance("SHA-256").digest(it.toByteArray(Charsets.UTF_8))
+        val key = buildString(64) {
+            for (byte in hash) {
+                append(HEX[(byte.toInt() ushr 4) and 15])
+                append(HEX[byte.toInt() and 15])
+            }
+        }
         File(directory, key)
     }
 
@@ -65,12 +71,17 @@ class PosterDiskCache(
             if (bytes.isEmpty() || bytes.size > MAX_ENTRY_BYTES || bytes.size > maxBytes) return
             if (!directory.isDirectory && !directory.mkdirs()) return
             // Remove abandoned writes and evict before allocating the temporary file.
-            directory.listFiles()?.filter { it.name.endsWith(".tmp") }?.forEach { it.delete() }
             if (target.exists() && !target.delete()) return
-            val entries = directory.listFiles()?.filter { it.isFile && keyPattern.matches(it.name) }.orEmpty()
+            val entries = directory.listFiles()?.filter {
+                if (it.name.endsWith(".tmp")) it.delete()
+                keyPattern.matches(it.name) && it.isFile
+            } ?: return
             var total = entries.sumOf { it.length() }
-            for (entry in entries.sortedBy { it.lastModified() }) {
-                if (total + bytes.size > maxBytes) {
+            // Only read mtimes under pressure, once per entry, not once per comparison.
+            if (total + bytes.size > maxBytes) {
+                val oldestFirst = entries.map { it to it.lastModified() }.sortedBy { it.second }
+                for ((entry, _) in oldestFirst) {
+                    if (total + bytes.size <= maxBytes) break
                     val size = entry.length()
                     if (entry.delete()) total -= size
                 }
@@ -105,6 +116,9 @@ class PosterDiskCache(
  */
 fun posterCacheKey(url: String): String = tmdbPosterRendition.replace(url, "$1w185$2")
 
+/** Only upgrade known TMDB paths; all other public hosts keep their original URL. */
+fun detailPosterUrl(url: String): String = tmdbPosterRendition.replace(url, "$1w500$2")
+
 private val tmdbPosterRendition =
     Regex("^(https://image\\.tmdb\\.org/t/p/)(?:w185|w342|w500)(/[^/?#]+)$")
 
@@ -114,10 +128,11 @@ class PosterSource<T : Any>(
     private val fetch: suspend (String) -> ByteArray,
     private val decode: (ByteArray) -> T?,
 ) {
-    suspend fun load(url: String): T? {
+    suspend fun load(url: String, detail: Boolean = false): T? {
         if (publicPosterUrl(url) == null) return null
-        val key = posterCacheKey(url)
-        val candidates = if (tmdbPosterRendition.matches(url)) {
+        val request = if (detail) detailPosterUrl(url) else url
+        val key = if (detail) request else posterCacheKey(url)
+        val candidates = if (!detail && tmdbPosterRendition.matches(url)) {
             listOf(key, key.replace("/t/p/w185/", "/t/p/w342/"), key.replace("/t/p/w185/", "/t/p/w500/"))
         } else listOf(key)
         for (candidate in candidates) {
@@ -126,15 +141,24 @@ class PosterSource<T : Any>(
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
             if (value != null) {
-                if (candidate != key) disk?.move(candidate, key)
+                // A row may reuse a full-size poster but must not consume its disk entry.
+                if (candidate != key && candidate != detailPosterUrl(url)) disk?.move(candidate, key)
                 return value
             }
             disk?.remove(candidate)
         }
-        val bytes = fetch(url)
+        val bytes = try {
+            fetch(request)
+        } catch (error: DebridError.Provider) {
+            // A missing thumbnail does not mean the larger rendition is missing too.
+            if (!detail && request != detailPosterUrl(url) && error.code == "http404") {
+                return load(url, detail = true)
+            }
+            throw error
+        }
         if (bytes.size > PosterDiskCache.MAX_ENTRY_BYTES) return null
         val value = decode(bytes) ?: return null
-        disk?.put(key, bytes)
+        disk?.put(if (request == detailPosterUrl(url)) request else key, bytes)
         return value
     }
 }

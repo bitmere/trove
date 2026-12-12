@@ -17,6 +17,55 @@ import org.junit.Test
 class DownloadDetailsSheetTest {
     @get:Rule val rule = createComposeRule()
 
+    private fun showReadyFiles(
+        files: List<DebridFile>,
+        pending: Boolean = false,
+        onPlay: (String) -> Unit = {},
+        onPlayWith: (String) -> Unit = {},
+    ) {
+        val download = DebridDownload("synthetic", DebridService.TORBOX,
+            "Example.2026.mkv", 100L, DownloadStatus.READY, 1f, files, DownloadKind.WEB)
+        val metadata = MediaMetadata("Example", null, null, overview = "Long synopsis. ".repeat(300))
+        rule.setContent {
+            MaterialTheme {
+                DownloadDetailsSheet(download,
+                    DownloadDetailsState(metadata, emptyList(), false, false, pending, null, null),
+                    rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                    dismissing = false, onClose = {}, onPlay = onPlay, onPlayWith = onPlayWith, onDelete = {})
+            }
+        }
+    }
+
+    @Test fun singlePlayAndPlayerChoiceStayVisibleWhileScrolling() {
+        val played = mutableListOf<String>()
+        showReadyFiles(listOf(DebridFile("junk", "info.nfo", 5), DebridFile("movie", "Example.mkv", 100)),
+            onPlay = { played.add(it) }, onPlayWith = { played.add("choose:$it") })
+        rule.onNodeWithText("Play").assertIsDisplayed()
+        rule.onNodeWithTag("details_content").performScrollToKey("movie")
+        rule.onNodeWithText("Example.mkv").assertIsDisplayed()
+        rule.onNodeWithText("Play").assertIsDisplayed().performClick()
+        rule.onNodeWithText("Play with…").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(listOf("movie", "choose:movie"), played) }
+    }
+
+    @Test fun horizontalPlaybackTargetsTheSelectedFileIndependentlyOfVerticalScroll() {
+        val files = List(30) { DebridFile("id-$it", "Episode-$it.mkv", 100) }
+        var played: String? = null
+        showReadyFiles(files, onPlay = { played = it })
+        rule.onNodeWithTag("details_content").performScrollToKey("id-29")
+        rule.onNodeWithTag("details_playback").performScrollToKey("id-17")
+        rule.onNode(hasAnyAncestor(hasTestTag("details_playback")) and
+            hasContentDescription("Play Episode-17.mkv")).assertIsDisplayed().performClick()
+        rule.onNodeWithText("Episode-29.mkv").assertIsDisplayed()
+        rule.runOnIdle { assertEquals("id-17", played) }
+    }
+
+    @Test fun pendingPlaybackDisablesTheFixedControls() {
+        showReadyFiles(listOf(DebridFile("movie", "Example.mkv", 100)), pending = true)
+        rule.onNodeWithText("Preparing…").assertIsNotEnabled()
+        rule.onNodeWithText("Play with…").assertIsNotEnabled()
+    }
+
     @Test fun manualFieldAndTitleRemainVisibleWhenTyping() {
         val download = DebridDownload("synthetic", DebridService.TORBOX,
             "Example.2026.mkv", 100L, DownloadStatus.READY, 1f,

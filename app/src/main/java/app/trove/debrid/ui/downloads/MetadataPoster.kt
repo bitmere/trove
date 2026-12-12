@@ -24,10 +24,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.blur.BlurRadiusSpec
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -39,7 +36,11 @@ import app.trove.debrid.core.PosterDiskCache
 import app.trove.debrid.core.PosterSource
 import app.trove.debrid.core.publicPosterUrl
 import app.trove.debrid.core.posterCacheKey
+import app.trove.debrid.core.detailPosterUrl
+import app.trove.debrid.core.DebridError
 import java.io.File
+import java.net.SocketTimeoutException
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.unit.dp
 import app.trove.debrid.core.HttpRequest
 import app.trove.debrid.core.OkHttpTransport
@@ -72,25 +73,36 @@ internal object PosterLoader {
     val loadGeneration = _loadGeneration.asStateFlow()
 
     private val sourceLock = Any()
-    private var source: PosterSource<Bitmap>? = null
+    private var thumbnails: PosterSource<Bitmap>? = null
+    private var details: PosterSource<Bitmap>? = null
 
-    private fun posterSource(cacheDirectory: () -> File): PosterSource<Bitmap> = synchronized(sourceLock) {
-        source ?: PosterSource(
-            runCatching { PosterDiskCache(File(cacheDirectory(), "posters")) }
-                .onFailure { if (it is CancellationException) throw it }.getOrNull(),
-            { posterUrl ->
-                transport.executeBytes(HttpRequest("GET", posterUrl), PosterDiskCache.MAX_ENTRY_BYTES)
-            },
-            ::decode,
-        ).also { source = it }
-    }
+    private fun posterSource(cacheDirectory: () -> File, detail: Boolean): PosterSource<Bitmap> =
+        synchronized(sourceLock) {
+            if (thumbnails == null) {
+                val disk = runCatching { PosterDiskCache(File(cacheDirectory(), "posters")) }
+                    .onFailure { if (it is CancellationException) throw it }.getOrNull()
+                thumbnails = PosterSource(disk, ::fetchBytes) { decode(it, maxEdge = 384) }
+                details = PosterSource(disk, ::fetchBytes) { decode(it, maxEdge = 1024) }
+            }
+            if (detail) checkNotNull(details) else checkNotNull(thumbnails)
+        }
 
-    private fun decode(bytes: ByteArray): Bitmap? {
+    private suspend fun fetchBytes(url: String): ByteArray =
+        withTimeoutOrNull(8_000L) {
+            transport.executeBytes(HttpRequest("GET", url), PosterDiskCache.MAX_ENTRY_BYTES)
+        } ?: throw DebridError.Network(SocketTimeoutException())
+
+    private fun memoryKey(url: String, detail: Boolean) =
+        if (detail) "detail:" + detailPosterUrl(url) else posterCacheKey(url)
+
+    fun cached(url: String, detail: Boolean = false): Bitmap? = bitmaps.get(memoryKey(url, detail))
+
+    private fun decode(bytes: ByteArray, maxEdge: Int): Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         require(options.outWidth in 1..8192 && options.outHeight in 1..8192)
         options.inSampleSize = 1
-        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 384) {
+        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > maxEdge) {
             options.inSampleSize *= 2
         }
         options.inJustDecodeBounds = false
@@ -100,9 +112,15 @@ internal object PosterLoader {
     private var prefetchJob: Job? = null
     private val visibleLoads = MutableStateFlow(0)
 
-    suspend fun loadVisible(url: String, force: Boolean, cacheDirectory: () -> File): Bitmap? {
+    suspend fun loadVisible(
+        url: String,
+        force: Boolean,
+        detail: Boolean = false,
+        attempts: Int = 3,
+        cacheDirectory: () -> File,
+    ): Bitmap? {
         mutex.withLock {
-            val key = posterCacheKey(url)
+            val key = memoryKey(url, detail)
             bitmaps.get(key)?.let { return it }
             if (force) misses.clear(key)
             else if (misses.get(key)?.transient == false) return null
@@ -110,8 +128,8 @@ internal object PosterLoader {
             prefetchJob?.cancel()
         }
         try {
-            return loadPosterWithRetry(url, SystemClock::elapsedRealtime, { delay(it) }) {
-                withContext(Dispatchers.IO) { loadOnIo(it, cacheDirectory) }
+            return loadPosterWithRetry(url, SystemClock::elapsedRealtime, { delay(it) }, attempts) {
+                withContext(Dispatchers.IO) { loadOnIo(it, cacheDirectory, detail) }
             }
         } finally {
             withContext(NonCancellable) { mutex.withLock { visibleLoads.value-- } }
@@ -144,8 +162,8 @@ internal object PosterLoader {
         }
     }
 
-    private suspend fun loadOnIo(url: String, cacheDirectory: () -> File): PosterLoad<Bitmap> {
-        val key = posterCacheKey(url)
+    private suspend fun loadOnIo(url: String, cacheDirectory: () -> File, detail: Boolean = false): PosterLoad<Bitmap> {
+        val key = memoryKey(url, detail)
         while (true) {
             currentCoroutineContext().ensureActive()
             var ownsLoad = false
@@ -157,7 +175,7 @@ internal object PosterLoader {
                     ownsLoad = true
                 }
             }
-            if (ownsLoad) return fetchPoster(url, key, cacheDirectory, pending)
+            if (ownsLoad) return fetchPoster(url, key, cacheDirectory, pending, detail)
 
             try {
                 return pending.await()
@@ -173,8 +191,9 @@ internal object PosterLoader {
         key: String,
         cacheDirectory: () -> File,
         pending: CompletableDeferred<PosterLoad<Bitmap>>,
+        detail: Boolean,
     ): PosterLoad<Bitmap> {
-        val decoded = runCatching { posterSource(cacheDirectory).load(url) }
+        val decoded = runCatching { posterSource(cacheDirectory, detail).load(url, detail) }
         return withContext(NonCancellable) {
             val result: Result<PosterLoad<Bitmap>> = mutex.withLock {
                 val load = decoded.fold(
@@ -229,6 +248,7 @@ internal data class PosterPresentation(
 internal fun rememberPoster(
     url: String?,
     onFailure: suspend (String) -> Unit,
+    detail: Boolean = false,
 ): PosterPresentation {
     val context = LocalContext.current.applicationContext
     val validUrl = remember(url) { publicPosterUrl(url) }
@@ -236,17 +256,45 @@ internal fun rememberPoster(
     var failed by remember(validUrl) { mutableStateOf(false) }
     var retry by remember(validUrl) { mutableIntStateOf(0) }
     val reportFailure by rememberUpdatedState(onFailure)
-    LaunchedEffect(validUrl, retry) {
+    LaunchedEffect(validUrl, retry, detail) {
         if (validUrl != null && slot.decodedUrl != validUrl) {
-            val bitmap = awaitPoster(
+            val cachedDetail = if (detail) PosterLoader.cached(validUrl, detail = true) else null
+            val hasAlternate = detail && detailPosterUrl(validUrl) != validUrl
+            var firstAttempt = true
+            var showingDetail = cachedDetail != null
+            val bitmap = cachedDetail ?: awaitPoster(
                 PosterLoader.loadGeneration,
                 force = retry > 0,
-                load = { force -> PosterLoader.loadVisible(validUrl, force) { context.cacheDir } },
+                load = { force ->
+                    // Other posters finishing must not restart exhausted network retries.
+                    if (firstAttempt) {
+                        firstAttempt = false
+                        // Spend at most one attempt on a preview if a different rendition exists.
+                        val preview = PosterLoader.loadVisible(
+                            validUrl, force, attempts = if (hasAlternate) 1 else 3,
+                        ) { context.cacheDir }
+                        if (preview == null && hasAlternate) {
+                            PosterLoader.loadVisible(validUrl, force, detail = true, attempts = 2) {
+                                context.cacheDir
+                            }?.also { showingDetail = true }
+                        } else preview
+                    } else {
+                        val detailBitmap = if (detail) PosterLoader.cached(validUrl, detail = true) else null
+                        if (detailBitmap != null) showingDetail = true
+                        detailBitmap ?: PosterLoader.cached(validUrl)
+                    }
+                },
                 onFailure = { failed = true },
             )
             ensureActive()
             slot = slot.afterLoad(validUrl, bitmap)
             failed = false
+            // Display the shared row bitmap immediately. Never replace good artwork on upgrade failure.
+            if (detail && !showingDetail) {
+                val sharp = PosterLoader.loadVisible(validUrl, force = false, detail = true) { context.cacheDir }
+                ensureActive()
+                slot = slot.afterLoad(validUrl, sharp)
+            }
         }
     }
     LaunchedEffect(validUrl, retry, failed) {
@@ -265,7 +313,6 @@ internal fun rememberPoster(
 internal fun MetadataPoster(
     poster: PosterPresentation,
     size: DpSize,
-    blurRadiusSpec: BlurRadiusSpec? = null,
 ) {
     val retryLabel = stringResource(R.string.retry_poster)
     val retryModifier = poster.onRetry?.let { onRetry ->
@@ -282,15 +329,11 @@ internal fun MetadataPoster(
         Box(contentAlignment = Alignment.Center) {
             val tint = MaterialTheme.colorScheme.onSurfaceVariant
             if (bitmap != null) {
-                val imageModifier = Modifier.fillMaxSize()
                 Image(
                     bitmap.asImageBitmap(),
                     contentDescription = null,
-                    modifier = if (blurRadiusSpec == null) imageModifier else imageModifier.blur(
-                        blurRadiusSpec = blurRadiusSpec,
-                        edgeTreatment = BlurredEdgeTreatment(shape),
-                    ),
-                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = if (size == RowPosterSize) ContentScale.Crop else ContentScale.Fit,
                 )
                 if (failed) {
                     Surface(

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.47 — 2026-12-12
+
+- Download details show a larger, sharp poster without blurring the artwork. Play stays visible as you scroll, with a separate action for each playable file.
+- Poster loading reuses cached previews, keeps usable artwork if a larger image fails, and retries temporary errors without repeatedly restarting other requests.
+
 ## 0.1.46 — 2026-12-08
 
 - Launch crash fix (PR 90): 0.1.44 crashed on launch once a saved API key loaded download rows, because a year-matching pattern in MediaMetadata ended with an unescaped `}` that Android's regex rejects at class init. The pattern is escaped, and a new emulator regression test covers a brace-wrapped year.
