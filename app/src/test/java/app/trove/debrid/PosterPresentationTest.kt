@@ -77,11 +77,11 @@ class PosterPresentationTest {
         assertEquals(replacementUrl, updated.decodedUrl)
     }
 
-    @Test fun `sheet keeps one responsive size while row keeps its reserved slot`() {
+    @Test fun `sheet enlarges the poster at 2 to 3 and caps tablet width without changing rows`() {
         assertEquals(DpSize(48.dp, 72.dp), RowPosterSize)
-        assertEquals(DpSize(80.dp, 120.dp), detailsPosterSize(312.dp, 1f))
-        assertEquals(DpSize(64.dp, 96.dp), detailsPosterSize(272.dp, 1f))
-        assertEquals(DpSize(64.dp, 96.dp), detailsPosterSize(400.dp, 1.3f))
+        assertEquals(DpSize(195.dp, 292.5.dp), detailsPosterSize(312.dp))
+        assertEquals(DpSize(170.dp, 255.dp), detailsPosterSize(272.dp))
+        assertEquals(DpSize(240.dp, 360.dp), detailsPosterSize(600.dp))
     }
 
     @Test fun `prefetch needs settled viewport metadata and selects only the next three rows`() {

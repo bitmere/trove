@@ -66,6 +66,15 @@ class PosterRetryTest {
         assertNull(cache.get(posterUrl))
     }
 
+    @Test fun `sheet preview can reserve retries for the larger rendition`() = runTest {
+        var attempts = 0
+        assertNull(loadPosterWithRetry<String>(posterUrl, { 0 }, { error("Unexpected wait") }, attempts = 1) {
+            attempts++
+            PosterLoad.Failed(1_000, transient = true)
+        })
+        assertEquals(1, attempts)
+    }
+
     @Test fun `transient failures stop after three attempts`() = runTest {
         var attempts = 0
         assertNull(loadPosterWithRetry<String>(posterUrl, { 0 }, {}) {
@@ -77,6 +86,7 @@ class PosterRetryTest {
 
     @Test fun `network and server failures are transient but missing and invalid images are persistent`() {
         assertTrue(isTransientPosterFailure(DebridError.Network(SocketTimeoutException())))
+        assertTrue(isTransientPosterFailure(DebridError.Provider("http408", "")))
         assertTrue(isTransientPosterFailure(DebridError.Provider("http503", "")))
         assertFalse(isTransientPosterFailure(DebridError.Provider("http404", "")))
         assertFalse(isTransientPosterFailure(DebridError.Provider("bodyTooLarge", "")))

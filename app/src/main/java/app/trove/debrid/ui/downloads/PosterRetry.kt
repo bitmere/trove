@@ -35,7 +35,7 @@ internal class PosterMissCache(private val now: () -> Long) {
 
 internal fun isTransientPosterFailure(error: Exception): Boolean =
     error is DebridError.Network ||
-        (error is DebridError.Provider && error.code.removePrefix("http").toIntOrNull()?.let { it in 500..599 } == true)
+        (error is DebridError.Provider && error.code.removePrefix("http").toIntOrNull()?.let { it == 408 || it in 500..599 } == true)
 
 /** Each generation offers another attempt without cancelling a visible load already in flight. */
 internal suspend fun <T : Any> awaitPoster(
@@ -61,14 +61,15 @@ internal suspend fun <T : Any> loadPosterWithRetry(
     url: String?,
     now: () -> Long,
     pause: suspend (Long) -> Unit,
+    attempts: Int = 3,
     load: suspend (String) -> PosterLoad<T>,
 ): T? {
     val validUrl = publicPosterUrl(url) ?: return null
-    for (attempt in 0..2) {
+    for (attempt in 0 until attempts) {
         when (val result = load(validUrl)) {
             is PosterLoad.Ready -> return result.value
             is PosterLoad.Failed -> {
-                if (!result.transient || attempt == 2) return null
+                if (!result.transient || attempt == attempts - 1) return null
                 pause(maxOf(result.retryAt - now(), TRANSIENT_POSTER_TTL_MS * (attempt + 1)))
             }
         }

@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -18,8 +20,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.blur.BlurRadiusSpec
-import androidx.compose.ui.graphics.blur.BlurStop
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -111,7 +111,7 @@ internal fun DownloadDetailsSheet(
     }
     val metadata = state.metadata
     val poster = key(download.kind, download.id, download.name) {
-        rememberPoster(state.posterUrl, onPosterFailure)
+        rememberPoster(state.posterUrl, onPosterFailure, detail = true)
     }
     val candidates = state.candidates
     val title = remember(download.name, metadata) {
@@ -145,7 +145,9 @@ internal fun DownloadDetailsSheet(
         DetailsSheetBackdropBlur()
         val listInsets = WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().windowInsetsPadding(listInsets),
+            modifier = Modifier.fillMaxWidth().weight(1f, fill = false)
+                .windowInsetsPadding(if (ready) WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal) else listInsets)
+                .testTag("details_content"),
             contentPadding = PaddingValues(start = TroveSpace.large, end = TroveSpace.large, bottom = TroveSpace.section),
             verticalArrangement = Arrangement.spacedBy(TroveSpace.medium),
         ) {
@@ -155,17 +157,12 @@ internal fun DownloadDetailsSheet(
                         R.string.details_metadata, kindWord(download.kind),
                         formatSize(download.sizeBytes), statusWord(download.status),
                     )
-                    if (!poster.hasPoster) {
-                        DetailsTitle(title, subtitle)
-                    } else {
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val size = detailsPosterSize(maxWidth, LocalDensity.current.fontScale)
-                            Row(horizontalArrangement = Arrangement.spacedBy(TroveSpace.medium)) {
-                                MetadataPoster(poster, size, blurRadiusSpec = DetailsPosterBlur)
-                                Column(Modifier.weight(1f)) { DetailsTitle(title, subtitle) }
-                            }
+                    if (poster.hasPoster) {
+                        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            MetadataPoster(poster, detailsPosterSize(maxWidth))
                         }
                     }
+                    DetailsTitle(title, subtitle)
                     if (title != download.name) MetadataLine(download.name)
                     addedDate(download.createdAtEpochMs)?.let {
                         MetadataLine(stringResource(R.string.added_date, it))
@@ -302,14 +299,6 @@ internal fun DownloadDetailsSheet(
             }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(TroveSpace.small)) {
-                    Button(onClick = { visibleFiles.firstOrNull()?.let { onPlay(it.id) } }, enabled = ready && !busy) {
-                        if (busy) PlaybackSpinner() else Icon(Icons.Filled.PlayArrow, null)
-                        Spacer(Modifier.width(TroveSpace.small))
-                        Text(if (busy) stringResource(R.string.preparing) else if (visibleFiles.size > 1) stringResource(R.string.play_first) else stringResource(R.string.play))
-                    }
-                    TextButton(onClick = { visibleFiles.firstOrNull()?.let { onPlayWith(it.id) } }, enabled = ready && !busy) {
-                        Text(stringResource(R.string.play_with))
-                    }
                     TextButton(onClick = onDelete, enabled = !busy,
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(stringResource(R.string.delete)) }
                     TextButton(onClick = onClose, enabled = canClose) { Text(stringResource(R.string.close)) }
@@ -396,6 +385,71 @@ internal fun DownloadDetailsSheet(
                 }
             }
         }
+        // Reserve the controls' measured height so the last file is never covered.
+        if (ready) key(download.kind, download.id) {
+            DetailsPlaybackBar(
+                files = visibleFiles, busy = busy, resolvingFileId = state.resolvingFileId,
+                onPlay = onPlay, onPlayWith = onPlayWith,
+                modifier = Modifier.fillMaxWidth().windowInsetsPadding(listInsets)
+                    .padding(vertical = TroveSpace.small).testTag("details_playback"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailsPlaybackBar(
+    files: List<DebridFile>,
+    busy: Boolean,
+    resolvingFileId: String?,
+    onPlay: (String) -> Unit,
+    onPlayWith: (String) -> Unit,
+    modifier: Modifier,
+) {
+    if (files.size == 1) {
+        val file = files.single()
+        Row(
+            modifier.padding(horizontal = TroveSpace.medium),
+            horizontalArrangement = Arrangement.spacedBy(TroveSpace.small, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(onClick = { onPlay(file.id) }, enabled = !busy,
+                modifier = Modifier.weight(1f, fill = false).heightIn(min = 48.dp)) {
+                if (busy) PlaybackSpinner() else Icon(Icons.Filled.PlayArrow, null)
+                Spacer(Modifier.width(TroveSpace.small))
+                Text(stringResource(if (busy) R.string.preparing else R.string.play),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            TextButton(onClick = { onPlayWith(file.id) }, enabled = !busy,
+                modifier = Modifier.weight(1f, fill = false)) {
+                Text(stringResource(R.string.play_with), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        return
+    }
+    LazyRow(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = TroveSpace.medium),
+        horizontalArrangement = Arrangement.spacedBy(TroveSpace.small),
+    ) {
+        itemsIndexed(files, key = { _, file -> file.id }) { index, file ->
+            val name = baseFileName(file.name)
+            val playFile = stringResource(R.string.play_file, name)
+            val preparing = busy && resolvingFileId == file.id
+            val preparingLabel = stringResource(R.string.preparing_player)
+            Button(
+                onClick = { onPlay(file.id) }, enabled = !busy,
+                // Reveal the next action even when filenames are long.
+                modifier = Modifier.fillParentMaxWidth(0.72f).heightIn(min = 48.dp).semantics {
+                    contentDescription = playFile
+                    if (preparing) stateDescription = preparingLabel
+                },
+            ) {
+                if (preparing) PlaybackSpinner() else Icon(Icons.Filled.PlayArrow, null)
+                Spacer(Modifier.width(TroveSpace.small))
+                Text("${index + 1} · $name", maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
+        }
     }
 }
 
@@ -411,17 +465,10 @@ private fun MetadataLine(text: String, maxLines: Int = Int.MAX_VALUE) {
 }
 
 
-private val DetailsPosterBlur = BlurRadiusSpec.verticalGradient(
-    stops = listOf(
-        BlurStop(fraction = 0f, radius = 0.dp),
-        BlurStop(fraction = 0.5f, radius = 0.dp),
-        BlurStop(fraction = 0.75f, radius = 9.dp),
-        BlurStop(fraction = 1f, radius = 18.dp),
-    ),
-)
-
-internal fun detailsPosterSize(availableWidth: Dp, fontScale: Float): DpSize =
-    if (availableWidth < 300.dp || fontScale >= 1.3f) DpSize(64.dp, 96.dp) else DpSize(80.dp, 120.dp)
+internal fun detailsPosterSize(availableWidth: Dp): DpSize {
+    val width = (availableWidth * 0.625f).coerceAtMost(240.dp)
+    return DpSize(width, width * 1.5f)
+}
 
 @Composable
 private fun DetailsTitle(title: String, subtitle: String) {
@@ -445,7 +492,7 @@ private fun EnrichmentProvenance.label(): Int = when (this) {
 
 @Composable
 internal fun CandidateRow(candidate: MediaCandidate, enabled: Boolean, onClick: () -> Unit) {
-    val poster = rememberPoster(candidate.posterUrl) {}
+    val poster = rememberPoster(candidate.posterUrl, {})
     val typeWord = stringResource(if (candidate.type == "series") R.string.media_series else R.string.media_movie)
     val facts = listOfNotNull(candidate.year?.toString(), typeWord,
         if (candidate.tmdbId != null) stringResource(R.string.match_picker_tmdb) else null).joinToString(" · ")
