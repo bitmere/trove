@@ -18,15 +18,13 @@ import app.trove.debrid.ui.add.AddSheet
 import app.trove.debrid.ui.add.AddViewModel
 import app.trove.debrid.ui.theme.TroveTheme
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 
 /** A transparent share host: only the existing add sheet, with no library underneath. */
 class ShareActivity : ComponentActivity() {
     companion object {
-        private val additions = MutableSharedFlow<DebridDownload>(extraBufferCapacity = 1)
-        internal val completedAdds = additions.asSharedFlow()
+        internal val completedAdds = ShareAddBus.completedAdds
+        internal fun consumeCompletedAdd() = ShareAddBus.consume()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,7 +51,7 @@ class ShareActivity : ComponentActivity() {
                         initialFile = input.bytes?.takeUnless { restoreInput }?.let { Triple(it, input.fileName ?: "file", input.mimeType) },
                         onDismiss = { finish() },
                         onAdded = { download ->
-                            additions.tryEmit(download)
+                            ShareAddBus.publish(download)
                             Toast.makeText(this, R.string.download_added, Toast.LENGTH_SHORT).show()
                             finish()
                         },

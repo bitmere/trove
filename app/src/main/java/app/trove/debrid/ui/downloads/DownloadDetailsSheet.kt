@@ -127,7 +127,7 @@ internal fun DownloadDetailsSheet(
     val seasonEpisodes = remember(episodes, currentSeason) { episodes.filter { it.season == currentSeason } }
     val visibleEpisodes = if (showAllEpisodes) episodes else seasonEpisodes
     val busy = state.resolving || state.playPending || dismissing
-    val canClose = !busy || (state.resolving && download.files.isEmpty() && !dismissing)
+    val canClose = !state.playPending && !dismissing
     val ready = download.status == DownloadStatus.READY && visibleFiles.isNotEmpty()
     ModalBottomSheet(
         onDismissRequest = { if (canClose) onClose() }, sheetState = sheetState,

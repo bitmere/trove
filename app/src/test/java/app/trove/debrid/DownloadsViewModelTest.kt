@@ -500,6 +500,68 @@ class DownloadsViewModelTest {
     }
 
     @Test
+    fun `open details follow the latest list row`() = runTest {
+        val downloading = sampleDownload(status = DownloadStatus.DOWNLOADING)
+        val provider = FakeProvider(downloads = mutableListOf(downloading))
+        val vm = viewModel(FakeRepository(provider = provider))
+        // A downloading row keeps the poll loop alive, so this test cannot
+        // advanceUntilIdle until the row becomes Ready.
+        advanceTimeBy(1_000)
+        runCurrent()
+        vm.openDownload(vm.state.value.downloads.single())
+        assertEquals(DownloadStatus.DOWNLOADING, vm.state.value.filePicker?.status)
+
+        provider.downloads[0] = downloading.copy(status = DownloadStatus.READY, progress = 1f)
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(DownloadStatus.READY, vm.state.value.filePicker?.status)
+        assertEquals(downloading.id, vm.state.value.filePicker?.id)
+        assertEquals(downloading.files, vm.state.value.filePicker?.files)
+
+        provider.downloads[0] = downloading.copy(
+            status = DownloadStatus.READY, progress = 1f, files = emptyList(),
+        )
+        vm.refresh()
+        advanceUntilIdle()
+        assertEquals(DownloadStatus.READY, vm.state.value.filePicker?.status)
+        assertEquals(downloading.files, vm.state.value.filePicker?.files)
+        vm.viewModelScope.cancel()
+    }
+
+    @Test
+    fun `dismissing details during play cancels the request`() = runTest {
+        val download = sampleDownload(fileCount = 1)
+        val gate = CompletableDeferred<Unit>()
+        val provider = object : DebridProvider by FakeProvider(downloads = mutableListOf(download)) {
+            override suspend fun getStreamUrl(downloadId: String, fileId: String) =
+                getStreamUrl(app.trove.debrid.core.DownloadRef(download.kind, downloadId), fileId)
+
+            override suspend fun getStreamUrl(
+                ref: app.trove.debrid.core.DownloadRef,
+                fileId: String,
+            ): Result<app.trove.debrid.core.StreamUrl> {
+                gate.await()
+                return Result.success(app.trove.debrid.core.StreamUrl("https://example.com/play/late"))
+            }
+        }
+        val repo = object : TroveRepository by FakeRepository() {
+            override suspend fun loadConnection() = app.trove.debrid.data.SavedConnection(null, true, provider)
+        }
+        val vm = viewModel(repo)
+        advanceUntilIdle()
+        vm.openDownload(download)
+        vm.playFile(download, "1")
+        runCurrent()
+        assertEquals(download.id, vm.state.value.resolvingDownload?.second)
+        vm.dismissFilePicker()
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertNull(vm.state.value.filePicker)
+        assertNull(vm.state.value.playUrl)
+        assertNull(vm.state.value.resolvingDownload)
+    }
+
+    @Test
     fun `cancelled playback clears the resolving state`() = runTest {
         val provider = FakeProvider(downloads = mutableListOf(sampleDownload(fileCount = 1)))
         provider.throwOnStreamUrl = CancellationException("playback cancelled")

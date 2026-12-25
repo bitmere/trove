@@ -20,7 +20,7 @@ import java.util.UUID
  * The addTorrent reference omits the body encoding. Independent examples use raw PUT
  * (https://github.com/brcly/debridarr/blob/main/docs/real-debrid.md and
  * https://gist.github.com/ecsousa/1eb0a2f00ef1258639aea889780a11e1).
- * The current transport sends the requested multipart fallback; its acceptance is unverified.
+ * Torrent files are sent as that raw body.
  */
 class RealDebridProvider(
     private val apiToken: String,
@@ -85,7 +85,8 @@ class RealDebridProvider(
                 addBudget.acquire()
                 val data = call(
                     "PUT", "/torrents/addTorrent",
-                    multipart = listOf(MultipartPart("file", input.fileName, input.bytes, "application/x-bittorrent")),
+                    rawBody = input.bytes,
+                    rawContentType = "application/x-bittorrent",
                 )
                 selectAndPoll(data.requireObject())
             }
@@ -265,11 +266,16 @@ class RealDebridProvider(
         path: String,
         form: Map<String, String> = emptyMap(),
         multipart: List<MultipartPart> = emptyList(),
+        rawBody: ByteArray? = null,
+        rawContentType: String? = null,
         allowMissing: Boolean = false,
     ): JsonElement? {
         generalBucket.acquire()
         val response = transport.execute(
-            HttpRequest(method, BASE + path, mapOf("Authorization" to "Bearer $apiToken"), form, multipart),
+            HttpRequest(
+                method, BASE + path, mapOf("Authorization" to "Bearer $apiToken"), form, multipart,
+                rawBody = rawBody, rawContentType = rawContentType,
+            ),
         )
         if (allowMissing && response.status == 404) return null
         if (response.status in 200..299 && (method == "DELETE" || path.startsWith("/torrents/selectFiles/"))) {

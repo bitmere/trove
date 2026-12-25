@@ -9,6 +9,9 @@ data class HttpRequest(
     val formFields: Map<String, String> = emptyMap(),
     val multipart: List<MultipartPart> = emptyList(),
     val jsonBody: String? = null,
+    /** Raw request bytes, used when an API expects the file itself rather than multipart. */
+    val rawBody: ByteArray? = null,
+    val rawContentType: String? = null,
 ) {
     override fun toString(): String = "HttpRequest($method, [redacted])"
 }

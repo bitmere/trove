@@ -260,7 +260,10 @@ private fun TroveApp(
     }
 
     androidx.compose.runtime.LaunchedEffect(downloadsViewModel) {
-        ShareActivity.completedAdds.collect { download -> downloadsViewModel.onAdded(download) }
+        ShareActivity.completedAdds.collect { download ->
+            downloadsViewModel.onAdded(download)
+            ShareActivity.consumeCompletedAdd()
+        }
     }
 
     // Two destinations, one back stack. System Back (gesture or key)

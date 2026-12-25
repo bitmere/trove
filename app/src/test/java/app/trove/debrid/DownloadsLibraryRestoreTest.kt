@@ -115,6 +115,10 @@ class DownloadsLibraryRestoreTest {
         checkUncachedStartup(snapshot.copy(service = DebridService.OFFCLOUD))
     }
 
+    @Test fun differentAccountSnapshotUsesInitialLoadingFrame() = runTest(dispatcher) {
+        checkUncachedStartup(snapshot.copy(accountKey = "torbox-1:999"))
+    }
+
     @Test fun savedAnchorResolvesAgainstCachedRowsBeforeTheNetworkCompletes() = runTest(dispatcher) {
         val repo = Repository(snapshot)
         val vm = DownloadsViewModel(repo, dispatcher)

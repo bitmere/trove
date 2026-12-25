@@ -264,11 +264,15 @@ class DebridLinkProvider(
                 fileLink?.let { links[id] = it }
             }
         }
+        // List rows for many-file torrents are a single zip placeholder. Leave
+        // files empty so Play and details expand through getDownload(?ids=).
+        val zipPlaceholder = optNonBlankString("isZip") == "true" &&
+            files.size <= 1 && files.all { it.name.endsWith(".zip", ignoreCase = true) }
         return DownloadRecord(
             DebridDownload(
                 SEEDBOX_PREFIX + id(), service, safeText(optNonBlankString("name")) ?: "Debrid-Link torrent",
                 optLong("totalSize")?.takeIf { it >= 0 }, status, (percent ?: 0f).div(100f).coerceIn(0f, 1f),
-                files = files, kind = DownloadKind.TORRENT,
+                files = if (zipPlaceholder) emptyList() else files, kind = DownloadKind.TORRENT,
                 createdAtEpochMs = epochMillis("created", "addedDate"),
                 errorMessage = if (status == DownloadStatus.ERROR) {
                     safeText(optNonBlankString("errorString") ?: optNonBlankString("message"))

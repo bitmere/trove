@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.48 — 2026-12-25
+
+- Debrid-Link zip torrents open and play the expanded files instead of the zip placeholder.
+- A share-add still appears if Downloads starts after the share sheet closes.
+- A cancelled Play handoff can retry after the screen is recreated. Close stays available while Play is preparing, and dismissing the sheet cancels that request.
+- An open details sheet follows the latest list status without dropping files already loaded.
+- Real-Debrid torrent files upload as a raw request body. The saved library snapshot is restored only for the same signed-in account.
+
 ## 0.1.47 — 2026-12-12
 
 - Download details show a larger, sharp poster without blurring the artwork. Play stays visible as you scroll, with a separate action for each playable file.
