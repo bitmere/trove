@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.api.tasks.testing.Test
 
 plugins {
     alias(libs.plugins.android.application)
@@ -127,6 +128,39 @@ android {
     }
 }
 
+// Robolectric fetches its Android SDK jar from Maven Central while tests run.
+// GitHub-hosted runners get HTTP 429 from repo1.maven.org, which fails the
+// Compose unit tests before they start. Resolve the jars with Gradle, install
+// them in a Maven layout, and point the test JVM at that local repository so
+// the fetch finds the file and skips the network. CI requested the API 34 jar;
+// this project's local unit-test run requested the API 35 jar, so both are staged.
+val robolectricRuntime: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
+val robolectricMavenRepo = layout.buildDirectory.dir("robolectric-m2")
+
+val prepareRobolectricRuntime = tasks.register<Sync>("prepareRobolectricRuntime") {
+    from(robolectricRuntime)
+    into(robolectricMavenRepo)
+    eachFile {
+        val version = name.removePrefix("android-all-instrumented-").removeSuffix(".jar")
+        path = "org/robolectric/android-all-instrumented/$version/$name"
+    }
+    includeEmptyDirs = false
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricRuntime)
+    systemProperty("maven.repo.local", robolectricMavenRepo.get().asFile.absolutePath)
+    systemProperty(
+        "robolectric.dependency.repo.url",
+        "https://maven-central.storage-download.googleapis.com/maven2",
+    )
+}
+
 dependencies {
     implementation(project(":core"))
     implementation(platform(libs.compose.bom))
@@ -142,6 +176,8 @@ dependencies {
     implementation(libs.security.crypto)
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
+    robolectricRuntime(libs.robolectric.android.all.api34)
+    robolectricRuntime(libs.robolectric.android.all.api35)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.coroutines.core)

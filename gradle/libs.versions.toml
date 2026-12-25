@@ -29,6 +29,8 @@ gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 security-crypto = { module = "androidx.security:security-crypto", version.ref = "securityCrypto" }
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version = "4.14.1" }
+robolectric-android-all-api34 = { module = "org.robolectric:android-all-instrumented", version = "14-robolectric-10818077-i7" }
+robolectric-android-all-api35 = { module = "org.robolectric:android-all-instrumented", version = "15-robolectric-12650502-i7" }
 compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
 compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
 
