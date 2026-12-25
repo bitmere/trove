@@ -59,6 +59,8 @@ class OkHttpTransport(
             }
             request.jsonBody != null ->
                 request.jsonBody.toRequestBody("application/json".toMediaType())
+            request.rawBody != null ->
+                request.rawBody.toRequestBody((request.rawContentType ?: "application/octet-stream").toMediaType())
             request.method == "POST" || request.method == "PUT" ->
                 ByteArray(0).toRequestBody()
             else -> null

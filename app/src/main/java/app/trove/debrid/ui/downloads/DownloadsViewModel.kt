@@ -2,6 +2,7 @@ package app.trove.debrid.ui.downloads
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.trove.debrid.core.DebridAccount
 import app.trove.debrid.core.DebridDownload
 import app.trove.debrid.core.DebridError
 import app.trove.debrid.core.DebridProvider
@@ -198,6 +199,7 @@ class DownloadsViewModel(
     // Revalidate page 0 before appending so no uncached rows are skipped.
     private val cachedTabs = mutableSetOf<DownloadKind>()
     private var snapshotSavedAt: Long? = null
+    private var snapshotAccountKey: String = ""
     // Fresh traversal evidence is separate from retained rows until the end.
     private val replacementRows = mutableMapOf<DownloadKind, LinkedHashMap<Pair<DownloadKind, String>, DebridDownload>>()
     private val failedHeads = mutableSetOf<DownloadKind>()
@@ -322,7 +324,8 @@ class DownloadsViewModel(
                 val provider = connection.provider
                 val snapshot = if (restoreSnapshot && provider != null) readLibrarySnapshot() else null
                 if (version != refreshVersion) return@launch
-                val restored = provider != null && snapshot != null && restoreLibrary(provider, snapshot)
+                val restored = provider != null && snapshot != null &&
+                    restoreLibrary(provider, snapshot, libraryAccountKey(connection.account))
                 val accountLabel = connection.account?.label?.substringAfter('(')?.trimEnd(')')
                 if (libraryProvider !== provider) {
                     pendingAdds.clear()
@@ -363,6 +366,7 @@ class DownloadsViewModel(
                     return@launch
                 }
                 libraryProvider = provider
+                snapshotAccountKey = libraryAccountKey(connection.account)
                 _state.update { it.copy(signedOut = false, accountLabel = accountLabel) }
                 if (!restored) resetPagination(keepRows = true, currentTab = _state.value.tab)
                 launchPage(provider, _state.value.tab, offset = 0, bypassCache = fresh,
@@ -393,8 +397,8 @@ class DownloadsViewModel(
             null
         }
 
-    private fun restoreLibrary(provider: DebridProvider, snapshot: LibrarySnapshot): Boolean {
-        if (snapshot.service != provider.service) return false
+    private fun restoreLibrary(provider: DebridProvider, snapshot: LibrarySnapshot, accountKey: String): Boolean {
+        if (snapshot.service != provider.service || snapshot.accountKey != accountKey) return false
         val tabs = freshPagedStates() + snapshot.tabs.mapValues { (_, tab) ->
             PagedTabState(tab.rows, tab.nextOffset, tab.endReached, visited = true)
         }
@@ -425,6 +429,7 @@ class DownloadsViewModel(
                         tab.nextOffset,
                     )
                 },
+                snapshotAccountKey,
             )
             snapshotWrites.withLock {
                 try {
@@ -960,9 +965,17 @@ class DownloadsViewModel(
             val keep: (Pair<DownloadKind, String>) -> Boolean = { key ->
                 key in currentNames && currentNames[key] == oldNames[key]
             }
+            val open = state.filePicker
+            val refreshedPicker = open?.let { current ->
+                val fresh = union.firstOrNull { it.kind == current.kind && it.id == current.id } ?: return@let current
+                // List rows often omit files. Keep the files already loaded for
+                // this sheet so a poll cannot wipe an expanded file list.
+                if (fresh.files.isEmpty() && current.files.isNotEmpty()) fresh.copy(files = current.files) else fresh
+            }
             state.copy(
                 pagedByTab = byTab,
                 downloads = union,
+                filePicker = refreshedPicker,
                 loading = false,
                 loadError = if (offset == 0) null else state.loadError,
                 metadata = state.metadata.filterKeys(keep),
@@ -1678,7 +1691,9 @@ class DownloadsViewModel(
         val key = current.filePicker?.let { it.kind to it.id }
         val loadingFiles = current.filePicker?.files?.isEmpty() == true &&
             current.resolvingDownload != null && current.resolvingFileId == null
+        val playing = current.resolvingFileId != null && current.playUrl == null
         if (loadingFiles) fileLookupJob?.cancel()
+        if (playing) playbackJob?.cancel()
         // A search dismissed mid-flight must not leave a stale
         // SEARCHING behind: on reopen the field and Search would
         // stay disabled with nothing to clear them.
@@ -1687,7 +1702,8 @@ class DownloadsViewModel(
         }
         _state.update { it.copy(filePicker = null,
             manualTmdbSearch = if (key != null) it.manualTmdbSearch - key else it.manualTmdbSearch,
-            resolvingDownload = if (loadingFiles) null else it.resolvingDownload) }
+            resolvingDownload = if (loadingFiles || playing) null else it.resolvingDownload,
+            resolvingFileId = if (playing) null else it.resolvingFileId) }
     }
 
     fun requestDelete(download: DebridDownload) {
@@ -1741,6 +1757,9 @@ class DownloadsViewModel(
         _state.update { it.copy(error = null, authenticationRequired = false) }
     }
 }
+
+internal fun libraryAccountKey(account: DebridAccount?): String =
+    account?.let { "${it.id}:${it.addedAtEpochMs}" }.orEmpty()
 
 private data class VisibleInputs(
     val downloads: List<DebridDownload>,

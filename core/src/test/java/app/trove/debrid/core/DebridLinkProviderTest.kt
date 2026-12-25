@@ -242,7 +242,7 @@ class DebridLinkProviderTest {
                 else -> unexpected(request)
             }
         }
-        assertEquals("zip", provider.listDownloads().getOrThrow().single().files.single().id)
+        assertTrue(provider.listDownloads().getOrThrow().single().files.isEmpty())
         val download = provider.getDownload("seedbox:t1").getOrThrow()
         assertEquals(2, download.files.size)
         assertEquals(24L, download.files.last().sizeBytes)

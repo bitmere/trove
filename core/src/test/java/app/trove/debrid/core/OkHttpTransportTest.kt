@@ -112,6 +112,30 @@ class OkHttpTransportTest {
     }
 
     @Test
+    fun `raw put sends the request bytes and content type`() = runBlocking {
+        val torrent = byteArrayOf(0, 1, 127, -1, -2)
+        var body: ByteArray? = null
+        var contentType: String? = null
+        server.createContext("/torrent") { exchange ->
+            body = exchange.requestBody.readBytes()
+            contentType = exchange.requestHeaders.getFirst("Content-Type")
+            val response = "{}".toByteArray()
+            exchange.sendResponseHeaders(201, response.size.toLong())
+            exchange.responseBody.use { it.write(response) }
+        }
+        val transport = OkHttpTransport()
+        val response = transport.execute(
+            HttpRequest(
+                "PUT", "$baseUrl/torrent",
+                rawBody = torrent, rawContentType = "application/x-bittorrent",
+            ),
+        )
+        assertEquals(201, response.status)
+        assertTrue(body?.contentEquals(torrent) == true)
+        assertEquals("application/x-bittorrent", contentType)
+    }
+
+    @Test
     fun `cancelling the caller cancels the call instead of failing`() = runBlocking {
         val requestStarted = CompletableDeferred<Unit>()
         val releaseResponse = CountDownLatch(1)

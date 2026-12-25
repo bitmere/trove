@@ -10,6 +10,8 @@ data class LibrarySnapshot(
     val service: DebridService,
     val savedAt: Long,
     val tabs: Map<DownloadKind, Tab>,
+    /** Account id plus added-at time. Never a credential. */
+    val accountKey: String = "",
 ) {
     data class Tab(val rows: List<DebridDownload>, val endReached: Boolean, val nextOffset: Int)
 
@@ -65,6 +67,7 @@ class LibraryDiskCache(private val directory: File) {
     private fun encode(snapshot: LibrarySnapshot) = JsonObject().apply {
         addProperty("schemaVersion", SCHEMA_VERSION)
         addProperty("service", snapshot.service.name)
+        addProperty("accountKey", snapshot.accountKey)
         addProperty("savedAt", snapshot.savedAt)
         add("tabs", JsonObject().apply {
             snapshot.tabs.forEach { (kind, tab) ->
@@ -97,6 +100,7 @@ class LibraryDiskCache(private val directory: File) {
     private fun decode(json: JsonObject): LibrarySnapshot? {
         if (json.get("schemaVersion").asString.toIntOrNull() != SCHEMA_VERSION) return null
         val service = DebridService.valueOf(json.get("service").asString)
+        val accountKey = json.get("accountKey")?.asString.orEmpty()
         val savedAt = json.get("savedAt").asString.toLong()
         val tabs = json.getAsJsonObject("tabs").entrySet().associate { (name, value) ->
             val kind = DownloadKind.valueOf(name)
@@ -111,7 +115,7 @@ class LibraryDiskCache(private val directory: File) {
                 offset,
             )
         }
-        return LibrarySnapshot(service, savedAt, tabs)
+        return LibrarySnapshot(service, savedAt, tabs, accountKey)
     }
 
     private fun decodeRow(row: JsonObject, service: DebridService, kind: DownloadKind) = DebridDownload(
@@ -132,7 +136,7 @@ class LibraryDiskCache(private val directory: File) {
         get(name)?.takeUnless { it.isJsonNull }?.asString
 
     private companion object {
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
         const val MAX_BYTES = 2 * 1024 * 1024
     }
 }

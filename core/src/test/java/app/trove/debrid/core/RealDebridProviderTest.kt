@@ -58,7 +58,7 @@ class RealDebridProviderTest {
     }
 
     @Test
-    fun `torrent upload uses multipart then selects all`() = runBlocking {
+    fun `torrent upload uses a raw body then selects all`() = runBlocking {
         val (provider, fake) = provider {
             when (it.path) {
                 "/torrents/addTorrent" -> HttpResponse(201, """{"id":"T1"}""")
@@ -71,10 +71,9 @@ class RealDebridProviderTest {
         assertEquals(DownloadStatus.READY, provider.add(AddInput.TorrentFile(bytes, "video.torrent")).getOrThrow().status)
         val upload = fake.requests.first()
         assertEquals("PUT", upload.method)
-        val part = upload.multipart.single()
-        assertEquals("file", part.name)
-        assertEquals("video.torrent", part.fileName)
-        assertArrayEquals(bytes, part.bytes)
+        assertTrue(upload.multipart.isEmpty())
+        assertArrayEquals(bytes, upload.rawBody)
+        assertEquals("application/x-bittorrent", upload.rawContentType)
         assertEquals(mapOf("files" to "all"), fake.requests[1].formFields)
     }
 

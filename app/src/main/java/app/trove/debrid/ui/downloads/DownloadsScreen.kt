@@ -80,6 +80,7 @@ import app.trove.debrid.ui.SearchBackdrop
 import app.trove.debrid.ui.backdropSource
 import app.trove.debrid.ui.rememberBackdropBlurEffect
 import app.trove.debrid.ui.rememberBackdropBlurEnabled
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -263,13 +264,22 @@ fun DownloadsScreen(
                     androidx.compose.runtime.withFrameNanos { }
                 }
                 onPlayUrl(it, state.playFileName, state.askEveryTime)
+                viewModel.consumePlayUrl()
+            } catch (e: CancellationException) {
+                // Recreation cancelled the handoff. Keep the URL so the next
+                // composition can retry. Process death still drops it.
+                throw e
             } catch (_: android.content.ActivityNotFoundException) {
                 viewModel.playbackError(noPlayerMessage)
+                viewModel.consumePlayUrl()
             } catch (_: SecurityException) {
                 viewModel.playbackError(playerFailureMessage)
+                viewModel.consumePlayUrl()
+            } catch (_: Exception) {
+                viewModel.playbackError(playerFailureMessage)
+                viewModel.consumePlayUrl()
             } finally {
                 dismissingForPlayback = false
-                viewModel.consumePlayUrl()
             }
         }
     }

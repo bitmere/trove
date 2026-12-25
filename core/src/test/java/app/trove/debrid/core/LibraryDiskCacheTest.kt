@@ -21,7 +21,7 @@ class LibraryDiskCacheTest {
             errorMessage = "private-provider-diagnostic",
         )
         val tab = LibrarySnapshot.Tab(listOf(original), endReached = false, nextOffset = 15)
-        val snapshot = LibrarySnapshot(DebridService.TORBOX, 123, mapOf(DownloadKind.WEB to tab))
+        val snapshot = LibrarySnapshot(DebridService.TORBOX, 123, mapOf(DownloadKind.WEB to tab), "torbox-1:1")
 
         cache.save(snapshot)
 
@@ -58,11 +58,19 @@ class LibraryDiskCacheTest {
         assertEquals(tab, cache.load()!!.tabs.getValue(DownloadKind.TORRENT))
     }
 
+    @Test fun ignoresSnapshotsFromThePreviousSchema() {
+        val directory = temporary.newFolder()
+        val file = File(directory, "library.json")
+        file.writeText("""{"schemaVersion":1,"service":"TORBOX","savedAt":1,"tabs":{}}""")
+        assertNull(LibraryDiskCache(directory).load())
+        assertFalse(file.exists())
+    }
+
     @Test fun deletesCorruptUnsupportedAndOversizedFiles() {
         val directory = temporary.newFolder()
         val cache = LibraryDiskCache(directory)
         val file = File(directory, "library.json")
-        for (contents in listOf("{broken", """{"schemaVersion":2}""", "x".repeat(2 * 1024 * 1024 + 1))) {
+        for (contents in listOf("{broken", """{"schemaVersion":3}""", "x".repeat(2 * 1024 * 1024 + 1))) {
             file.writeText(contents)
             assertNull(cache.load())
             assertFalse(file.exists())
